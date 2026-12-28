@@ -1,0 +1,81 @@
+import pandas as pd
+import pytest
+from prefect.testing.utilities import prefect_test_harness
+
+from churnguard import diagnostics
+from churnguard.flows import diagnostics_flow, monitor_flow
+from churnguard.monitor import Outcome
+from churnguard.registry import CHAMPION, Registry
+from tests.conftest import REFERENCE_DATA
+
+
+@pytest.fixture(scope="module", autouse=True)
+def prefect_server():
+    """A temporary Prefect server and database for the flows of this module."""
+    with prefect_test_harness():
+        yield
+
+
+def test_monitor_flow_without_new_data(env_settings):
+    result = monitor_flow()
+    assert result.outcome is Outcome.NO_NEW_DATA
+    assert result.champion_version == 1
+
+
+def test_monitor_flow_keeps_the_champion_on_a_normal_batch(env_settings):
+    pd.read_csv(REFERENCE_DATA / "train2.csv").head(1500).to_csv(env_settings.source_dir / "batch.csv", index=False)
+
+    result = monitor_flow()
+
+    assert result.outcome is Outcome.NO_DRIFT
+    assert monitor_flow().outcome is Outcome.NO_NEW_DATA  # recorded as checked
+
+
+def test_monitor_flow_runs_the_gate_on_drift(env_settings):
+    """The flow takes the same decision as `churnguard monitor` on the inverted-labels batch."""
+    batch = pd.read_csv(REFERENCE_DATA / "train2.csv").head(2000)
+    batch["Exited"] = 1 - batch["Exited"]
+    batch.to_csv(env_settings.source_dir / "batch.csv", index=False)
+
+    result = monitor_flow()
+
+    assert result.outcome is Outcome.REJECTED
+    assert result.challenger_version == 2
+    assert Registry.local(env_settings.mlflow_dir).version_of(CHAMPION) == 1
+
+
+def test_diagnostics_flow_saves_the_report_the_api_serves(env_settings):
+    report = diagnostics_flow()
+
+    assert diagnostics.latest_report(env_settings.reports_dir) == report
+    assert report["execution_time"]["training_time"] > 0
+
+
+def test_prefect_and_mlflow_send_no_usage_data():
+    """Turned off by importing churnguard (see churnguard/__init__.py)."""
+    import os
+
+    from prefect.settings import get_current_settings
+
+    assert get_current_settings().server.analytics_enabled is False
+    assert os.environ["MLFLOW_DISABLE_TELEMETRY"] == "true"
+
+
+def test_deployments_run_on_the_configured_intervals(env_settings, monkeypatch):
+    from datetime import timedelta
+
+    from churnguard.config import get_settings
+    from churnguard.flows import deployments
+
+    monkeypatch.setenv("CHURNGUARD_MONITOR_EVERY_MINUTES", "5")
+    get_settings.cache_clear()
+
+    monitor, diagnostic = deployments()
+
+    assert monitor.schedules[0].schedule.interval == timedelta(minutes=5)
+    assert diagnostic.schedules[0].schedule.interval == timedelta(minutes=60)
+    # The server can compute the next runs (it cannot for cron on Python 3.12)
+    from prefect.server.schemas.schedules import IntervalSchedule
+
+    server_schedule = IntervalSchedule(interval=monitor.schedules[0].schedule.interval)
+    assert len(list(server_schedule._get_dates_generator(n=3))) == 3

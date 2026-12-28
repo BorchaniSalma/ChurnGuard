@@ -36,30 +36,19 @@ def fast_model(monkeypatch):
     monkeypatch.setenv("CHURNGUARD_MODEL__THRESHOLD_FOLDS", "2")
 
 
-@pytest.fixture
-def cli_settings(deployed, monkeypatch):
-    """Point the CLI at the test workspace through environment variables."""
-    for field in ["source_dir", "ingested_dir", "test_data", "mlflow_dir", "reports_dir"]:
-        monkeypatch.setenv(f"CHURNGUARD_{field.upper()}", str(getattr(deployed, field)))
-    fast_model(monkeypatch)
-    get_settings.cache_clear()
-    yield deployed
-    get_settings.cache_clear()
-
-
 def test_cli_version():
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
     assert __version__ in result.output
 
 
-def test_cli_monitor_without_new_data(cli_settings):
+def test_cli_monitor_without_new_data(env_settings):
     result = runner.invoke(app, ["monitor"])
     assert result.exit_code == 0, result.output
     assert "no new data (champion: version 1)" in result.output
 
 
-def test_cli_manual_lifecycle(cli_settings):
+def test_cli_manual_lifecycle(env_settings):
     def run(*args):
         result = runner.invoke(app, list(args))
         assert result.exit_code == 0, (args, result.output)
@@ -71,7 +60,7 @@ def test_cli_manual_lifecycle(cli_settings):
     assert "Version 2: promoted: challenger F1" in run("promote")
     assert "Version 2: already the champion" in runner.invoke(app, ["promote"]).output
     assert "Saved" in run("report")
-    assert (cli_settings.reports_dir / "confusion_matrix.png").exists()
+    assert (env_settings.reports_dir / "confusion_matrix.png").exists()
 
     table = run("models").splitlines()
     assert table[1].split()[:3] == ["2", "challenger,", "champion"]
@@ -115,7 +104,7 @@ def test_an_unknown_model_kind_is_an_error(tmp_path, monkeypatch):
         Settings()
 
 
-def test_cli_ui_starts_mlflow_on_the_registry_without_telemetry(cli_settings, monkeypatch):
+def test_cli_ui_starts_mlflow_on_the_registry_without_telemetry(env_settings, monkeypatch):
     import subprocess
 
     calls = []
@@ -125,5 +114,33 @@ def test_cli_ui_starts_mlflow_on_the_registry_without_telemetry(cli_settings, mo
 
     assert result.exit_code == 0, result.output
     [(command, env)] = calls
-    assert command[-4:] == ["--backend-store-uri", f"sqlite:///{cli_settings.mlflow_dir}/mlflow.db", "--port", "5050"]
+    assert command[-4:] == ["--backend-store-uri", f"sqlite:///{env_settings.mlflow_dir}/mlflow.db", "--port", "5050"]
     assert env["MLFLOW_DISABLE_TELEMETRY"] == "true"
+
+
+def test_cli_bootstrap_trains_a_first_model_once(workspace, monkeypatch):
+    for field in ["source_dir", "ingested_dir", "test_data", "mlflow_dir", "reports_dir"]:
+        monkeypatch.setenv(f"CHURNGUARD_{field.upper()}", str(getattr(workspace, field)))
+    fast_model(monkeypatch)
+    get_settings.cache_clear()
+
+    first = runner.invoke(app, ["bootstrap"])
+    again = runner.invoke(app, ["bootstrap"])
+    get_settings.cache_clear()
+
+    assert first.exit_code == 0, first.output
+    assert "Version 1: no champion yet" in first.output
+    assert "Version 1 is the champion: nothing to do" in again.output
+
+
+def test_cli_schedule_serves_the_flows(monkeypatch):
+    import churnguard.flows
+
+    served = []
+    monkeypatch.setattr(churnguard.flows, "serve_flows", lambda: served.append(True))
+
+    result = runner.invoke(app, ["schedule"])
+
+    assert result.exit_code == 0, result.output
+    assert served == [True]
+    assert "Monitoring every 10 min, diagnostics every 60 min" in result.output

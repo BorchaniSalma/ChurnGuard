@@ -135,14 +135,16 @@ def test_summarystats(client):
     assert "Age" in response.json()
 
 
-def test_diagnostics_do_not_register_models(client, registry):
+def test_diagnostics_serve_the_latest_report_without_computing_it(client, deployed, registry):
     response = client.get("/diagnostics")
+    assert response.status_code == 404
+    assert "churnguard diagnose" in response.json()["detail"]
 
-    assert response.status_code == 200
-    body = response.json()
-    assert set(body) == {"missing_percentage", "execution_time", "outdated_packages"}
-    assert body["execution_time"]["training_time"] > 0
-    assert len(registry.versions()) == 1
+    saved = diagnostics.run_report(deployed)
+
+    assert client.get("/diagnostics").json() == saved
+    assert saved["execution_time"]["training_time"] > 0
+    assert len(registry.versions()) == 1  # timing a training run registers nothing
 
 
 def test_api_report_calls_every_endpoint(client, deployed):
@@ -150,4 +152,18 @@ def test_api_report_calls_every_endpoint(client, deployed):
 
     report = json.loads(path.read_text())
     assert set(report) == {"predict", "model", "summarystats", "diagnostics"}
+    assert "churnguard diagnose" in report["diagnostics"]["detail"]  # no report yet: recorded, not an error
     assert len(report["predict"]["predictions"]) == 1000
+
+
+def test_outdated_packages_are_unknown_when_they_cannot_be_checked(deployed, monkeypatch):
+    """Neither uv nor pip (as in the Docker image): unknown, not "nothing outdated"."""
+    import subprocess
+
+    monkeypatch.undo()  # the real outdated_packages, not the no_network stub
+    monkeypatch.setattr(diagnostics.shutil, "which", lambda name: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, returncode=1))
+
+    assert diagnostics.outdated_packages() is None
+    monkeypatch.setattr(diagnostics, "execution_time", lambda *a: {})
+    assert diagnostics.run_report(deployed)["outdated_packages"].startswith("unknown")
