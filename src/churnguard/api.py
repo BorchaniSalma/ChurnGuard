@@ -15,7 +15,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from churnguard import __version__, diagnostics
+from churnguard import __version__, diagnostics, reports
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
 from churnguard.preprocessing import encode_categoricals
@@ -111,5 +111,17 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if report is None:
             raise HTTPException(404, "No diagnostics report yet: run `churnguard diagnose` or the diagnostics flow")
         return report
+
+    @app.get("/monitoring", tags=["operations"])
+    def monitoring_report() -> dict:
+        """The summary of the latest monitoring report: drift of each column, quality, the loop's decision.
+
+        Written by the monitoring loop whenever it finds new data. The full
+        Evidently reports are HTML files in the folder named by `reports`.
+        """
+        summary = reports.latest_summary(s.reports_dir)
+        if summary is None:
+            raise HTTPException(404, "No monitoring report yet: it is written when the loop finds new data")
+        return summary
 
     return app

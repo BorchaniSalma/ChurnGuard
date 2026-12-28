@@ -14,11 +14,13 @@ The monitoring loop, run on a schedule by flows.py or once by `churnguard monito
    challenger on the rest of the data and put it through the promotion gate
    (see promotion.py): it becomes champion only if it is not worse, on the
    test data and on the held-out new customers.
+5. Whenever there were new files, write the monitoring reports (see reports.py).
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from pathlib import Path
 
 import pandas as pd
 
@@ -30,6 +32,7 @@ from churnguard.ingestion import find_new_files, ingest
 from churnguard.preprocessing import clean_dataset
 from churnguard.promotion import NEW_CUSTOMERS, TEST_DATA, GateDecision, evaluate_and_promote
 from churnguard.registry import CHAMPION, ModelVersion, Registry
+from churnguard.reports import write_reports
 from churnguard.scoring import score
 from churnguard.training import train_candidate
 
@@ -66,6 +69,8 @@ class MonitorResult:
     new_customers_f1: tuple[float, float] | None = None
     """F1 of the challenger and of the champion on the held-out new customers."""
     gate_reason: str | None = None
+    report: Path | None = None
+    """Folder of the monitoring reports of this run."""
 
 
 def drift_detected(deployed_score: float, new_score: float, tolerance: float = 0.0) -> bool:
@@ -184,6 +189,11 @@ def summarize(
     )
 
 
+def report(settings: Settings, champion: ModelVersion, new_files: list[str], result: MonitorResult) -> MonitorResult:
+    """Write the monitoring reports of a run that found new files; the result then names their folder."""
+    return replace(result, report=write_reports(settings, champion, new_files, result))
+
+
 def run_once(settings: Settings, registry: Registry | None = None) -> MonitorResult:
     """Run one iteration of the monitoring loop."""
     s = settings
@@ -195,6 +205,8 @@ def run_once(settings: Settings, registry: Registry | None = None) -> MonitorRes
     ingest(s.source_dir, s.ingested_dir)
     drift = check_drift(s, champion, new_files)
     if not drift.detected:
-        return summarize(champion, new_files, drift)
-    logger.info("Drift detected: retraining")
-    return summarize(champion, new_files, drift, retrain(s, registry, new_files))
+        result = summarize(champion, new_files, drift)
+    else:
+        logger.info("Drift detected: retraining")
+        result = summarize(champion, new_files, drift, retrain(s, registry, new_files))
+    return report(s, champion, new_files, result)
