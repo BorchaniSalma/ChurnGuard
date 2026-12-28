@@ -2,6 +2,8 @@
 
 # ChurnGuard: one image for every `churnguard` command. By default it serves
 # the API on port 8000; `docker run <image> train` runs another command.
+# docker compose also runs the MLflow and Prefect servers from it, so clients
+# and servers always have the same versions (see compose.yaml).
 # Data and the model registry are mounted, never copied in (see README).
 
 # --- Build stage: install the locked dependencies and the package ---
@@ -25,7 +27,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # --- Runtime stage: Python, the environment and the settings; no build tools ---
 FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
-RUN useradd --create-home --uid 1000 churnguard
+RUN useradd --create-home --uid 1000 churnguard \
+    # Where the MLflow and Prefect servers keep their databases (volumes in compose)
+    && mkdir -p /var/lib/churnguard/mlflow /var/lib/churnguard/prefect \
+    && chown -R churnguard:churnguard /var/lib/churnguard
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY churnguard.toml ./
@@ -33,7 +38,10 @@ COPY churnguard.toml ./
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     MPLCONFIGDIR=/tmp/matplotlib \
+    # No usage data sent by MLflow or Prefect, including by their servers
     MLFLOW_DISABLE_TELEMETRY=true \
+    PREFECT_SERVER_ANALYTICS_ENABLED=false \
+    PREFECT_HOME=/tmp/prefect \
     # MLflow records the user name and the git commit of each run. With
     # --user, the uid may have no name in the image, and the image has no git.
     USER=churnguard \

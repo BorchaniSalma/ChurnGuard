@@ -1,0 +1,105 @@
+# The whole platform with one command: `docker compose up --build`.
+#
+#   mlflow     model registry and tracking server     http://localhost:5000
+#   prefect    orchestration server and UI            http://localhost:4200
+#   bootstrap  trains and promotes a first model if there is none, then exits
+#   api        predictions from the champion          http://localhost:8000/docs
+#   scheduler  runs the monitoring and diagnostics flows on their schedules
+#
+# Every service runs the ChurnGuard image, so clients and servers share the
+# same MLflow and Prefect versions. Ports are only published on this machine
+# (127.0.0.1). data/ and reports/ are this folder's; the registry and the
+# Prefect database are Docker volumes.
+
+x-churnguard: &churnguard
+  build: .
+  image: churnguard:dev
+  # The host user, so the containers can write to data/ and reports/
+  # (set CHURNGUARD_UID and CHURNGUARD_GID if `id -u` is not 1000)
+  user: "${CHURNGUARD_UID:-1000}:${CHURNGUARD_GID:-1000}"
+  volumes:
+    - ${CHURNGUARD_DATA:-./data}:/app/data
+    - ${CHURNGUARD_REPORTS:-./reports}:/app/reports
+  environment:
+    CHURNGUARD_TRACKING_URI: http://mlflow:5000
+    PREFECT_API_URL: http://prefect:4200/api
+    PREFECT_LOGGING_EXTRA_LOGGERS: churnguard  # ChurnGuard's logs in the Prefect UI
+
+services:
+  mlflow:
+    image: churnguard:dev
+    build: .
+    entrypoint: ["mlflow", "server"]
+    command:
+      - --backend-store-uri=sqlite:////var/lib/churnguard/mlflow/mlflow.db
+      - --artifacts-destination=/var/lib/churnguard/mlflow/artifacts
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=2
+      # MLflow refuses requests for other host names (DNS-rebinding protection)
+      - --allowed-hosts=mlflow:5000,localhost:5000,127.0.0.1:5000
+    volumes:
+      - mlflow:/var/lib/churnguard/mlflow
+    ports:
+      - 127.0.0.1:5000:5000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  prefect:
+    image: churnguard:dev
+    build: .
+    entrypoint: ["prefect", "server", "start"]
+    command: ["--host", "0.0.0.0", "--port", "4200"]
+    environment:
+      PREFECT_HOME: /var/lib/churnguard/prefect
+      PREFECT_UI_API_URL: http://localhost:4200/api
+      # The server copies its UI files at start-up; not into the read-only package
+      PREFECT_UI_STATIC_DIRECTORY: /var/lib/churnguard/prefect/ui
+    volumes:
+      - prefect:/var/lib/churnguard/prefect
+    ports:
+      - 127.0.0.1:4200:4200
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  bootstrap:
+    <<: *churnguard
+    command: ["bootstrap"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  api:
+    <<: *churnguard
+    command: ["serve", "--host", "0.0.0.0"]
+    ports:
+      - 127.0.0.1:8000:8000
+    restart: unless-stopped
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  scheduler:
+    <<: *churnguard
+    command: ["schedule"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      prefect:
+        condition: service_healthy
+
+volumes:
+  mlflow:
+  prefect:

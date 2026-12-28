@@ -57,3 +57,6 @@ jobs:
 
       - name: Train, promote and serve a model in containers
         run: scripts/docker-smoke-test.sh churnguard:dev
+
+      - name: Run the whole platform with docker compose
+        run: scripts/compose-smoke-test.sh

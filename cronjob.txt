@@ -1,4 +1,0 @@
-# Run the monitoring loop every 10 minutes. Replace /path/to/ChurnGuard
-# with the folder of your clone, then install it with `crontab -e` (see README).
-# Use the full path of uv if cron cannot find it (`which uv`).
-*/10 * * * * cd /path/to/ChurnGuard && uv run churnguard monitor >> monitor.log 2>&1
