@@ -38,9 +38,11 @@ COPY churnguard.toml ./
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     MPLCONFIGDIR=/tmp/matplotlib \
-    # No usage data sent by MLflow or Prefect, including by their servers
+    # No usage data sent by MLflow, Prefect or Evidently, including by their servers
     MLFLOW_DISABLE_TELEMETRY=true \
     PREFECT_SERVER_ANALYTICS_ENABLED=false \
+    DO_NOT_TRACK=1 \
+    ITERATIVE_DO_NOT_TRACK=1 \
     PREFECT_HOME=/tmp/prefect \
     # MLflow records the user name and the git commit of each run. With
     # --user, the uid may have no name in the image, and the image has no git.
