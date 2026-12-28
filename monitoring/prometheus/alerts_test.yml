@@ -1,0 +1,115 @@
+# Unit tests of alerts.yml: promtool test rules alerts_test.yml
+# Each case gives series over time and the alerts expected at a moment.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: the API down for a minute
+    interval: 15s
+    input_series:
+      - series: 'up{job="churnguard-api", instance="api:8000"}'
+        values: "1 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 45s  # down for 15 s: not yet
+        alertname: ChurnGuardAPIDown
+        exp_alerts: []
+      - eval_time: 1m45s
+        alertname: ChurnGuardAPIDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: churnguard-api, instance: api:8000}
+            exp_annotations:
+              summary: The ChurnGuard API does not answer Prometheus.
+
+  - name: server errors above 5%
+    interval: 1m
+    input_series:
+      # 100 requests a minute, 10 of them failing
+      - series: 'churnguard_http_requests_total{method="POST", route="/predict", status="200"}'
+        values: "0+90x15"
+      - series: 'churnguard_http_requests_total{method="POST", route="/predict", status="500"}'
+        values: "0+10x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ChurnGuardServerErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "10% of API requests fail with a server error."
+
+  - name: a few server errors are not an alert
+    interval: 1m
+    input_series:
+      - series: 'churnguard_http_requests_total{method="POST", route="/predict", status="200"}'
+        values: "0+99x15"
+      - series: 'churnguard_http_requests_total{method="POST", route="/predict", status="500"}'
+        values: "0+1x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ChurnGuardServerErrors
+        exp_alerts: []
+
+  - name: the shocked month of the simulation
+    # The values of the 2025-07 report of `churnguard replay`
+    interval: 15s
+    input_series:
+      - series: 'churnguard_monitoring_psi{column="Balance"}'
+        values: "0.158x4"
+      - series: 'churnguard_monitoring_psi{column="Age"}'
+        values: "0.012x4"
+      - series: churnguard_monitoring_psi_threshold
+        values: "0.1x4"
+      - series: 'churnguard_monitoring_leaver_share{data="training"}'
+        values: "0.203x4"
+      - series: 'churnguard_monitoring_leaver_share{data="new_files"}'
+        values: "0.277x4"
+      - series: 'churnguard_monitoring_f1{data="test_data"}'
+        values: "0.626x4"
+      - series: 'churnguard_monitoring_f1{data="new_files"}'
+        values: "0.597x4"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ChurnGuardDataDrift
+        exp_alerts:
+          - exp_labels: {severity: info, column: Balance}
+            exp_annotations:
+              summary: "Balance has drifted (PSI 0.158): the loop retrains."
+      - eval_time: 30s
+        alertname: ChurnGuardChurnRateRise
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "7.4% more customers left than in the champion's training data."
+      - eval_time: 30s  # 0.029 below: within the 0.05 tolerance
+        alertname: ChurnGuardModelQualityDrop
+        exp_alerts: []
+
+  - name: a normal month
+    interval: 15s
+    input_series:
+      - series: 'churnguard_monitoring_psi{column="Age"}'
+        values: "0.048x4"
+      - series: churnguard_monitoring_psi_threshold
+        values: "0.1x4"
+      - series: 'churnguard_monitoring_leaver_share{data="training"}'
+        values: "0.203x4"
+      - series: 'churnguard_monitoring_leaver_share{data="new_files"}'
+        values: "0.215x4"
+      - series: 'churnguard_monitoring_f1{data="test_data"}'
+        values: "0.626x4"
+      - series: 'churnguard_monitoring_f1{data="new_files"}'
+        values: "0.560x4"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ChurnGuardDataDrift
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: ChurnGuardChurnRateRise
+        exp_alerts: []
+      - eval_time: 30s  # 0.066 below the test F1
+        alertname: ChurnGuardModelQualityDrop
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The champion's F1 on the new customers is 0.560."

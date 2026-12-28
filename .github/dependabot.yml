@@ -17,3 +17,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The Prometheus and Grafana images of compose.yaml
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly

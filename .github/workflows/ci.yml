@@ -39,6 +39,20 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
 
+  alert-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the Prometheus configuration and test the alert rules
+        # The same image as compose.yaml, which brings promtool
+        run: |
+          image="$(grep -oE 'prom/prometheus:[^ ]+' compose.yaml)"
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" -w /etc/prometheus \
+            --entrypoint promtool "$image" check config prometheus.yml
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" -w /etc/prometheus \
+            --entrypoint promtool "$image" test rules alerts_test.yml
+
   docker:
     runs-on: ubuntu-latest
     steps:
