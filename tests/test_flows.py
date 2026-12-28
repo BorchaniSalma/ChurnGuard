@@ -15,7 +15,10 @@ from tests.conftest import REFERENCE_DATA
 @pytest.fixture(scope="module", autouse=True)
 def prefect_server():
     """A temporary Prefect server and database for the flows of this module."""
-    with prefect_test_harness():
+    # 30 seconds by default. On GitHub's runners, while the other test
+    # processes train models, the server took longer and the module failed
+    # (December 2026), so it gets more time.
+    with prefect_test_harness(server_startup_timeout=120):
         yield
 
 
