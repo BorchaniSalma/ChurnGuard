@@ -1,0 +1,11 @@
+# ChurnGuard settings. Paths are relative to the folder you run churnguard from.
+# Any value can be overridden with an environment variable, for example
+#   CHURNGUARD_MODEL_DIR=/tmp/models churnguard train
+# See src/churnguard/config.py for what each setting means.
+
+source_dir = "sourcedata"
+ingested_dir = "ingesteddata"
+test_data = "testdata/testdata.csv"
+model_dir = "practicemodels"
+production_dir = "production_deployment"
+api_url = "http://127.0.0.1:5000"

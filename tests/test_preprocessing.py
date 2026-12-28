@@ -1,6 +1,6 @@
 import pandas as pd
 
-from preprocessing import DROPPED_COLUMNS, clean_dataset, encode_categoricals, split_features_target
+from churnguard.preprocessing import DROPPED_COLUMNS, clean_dataset, encode_categoricals, split_features_target
 
 
 def test_encoding_does_not_depend_on_row_order():

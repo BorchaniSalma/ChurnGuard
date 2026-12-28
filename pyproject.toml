@@ -1,7 +1,7 @@
 [project]
-name = "risk-assessment-system"
-version = "1.0.0"
-description = "Model scoring, monitoring and automatic re-deployment for client attrition risk"
+name = "churnguard"
+dynamic = ["version"]
+description = "Monitoring, retraining and re-deployment for a customer churn model"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
@@ -11,10 +11,22 @@ dependencies = [
     "matplotlib==3.11.2",
     "numpy==2.4.6",
     "pandas==3.1.2",
+    "pydantic-settings==2.16.4",
     "requests==2.34.2",
     "scikit-learn==1.9.1",
     "seaborn==0.13.2",
+    "typer==0.30.1",
 ]
+
+[project.scripts]
+churnguard = "churnguard.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/churnguard/__init__.py"
 
 [dependency-groups]
 dev = [
@@ -24,15 +36,11 @@ dev = [
     "pre-commit==4.7.0",
 ]
 
-[tool.uv]
-package = false
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["."]
-omit = ["tests/*"]
+source = ["churnguard"]
 relative_files = true
 
 [tool.ruff]

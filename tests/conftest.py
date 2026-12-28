@@ -1,24 +1,53 @@
-import os
-import sys
+import shutil
 from pathlib import Path
 
-import matplotlib
+import pandas as pd
 import pytest
 
-matplotlib.use("Agg")  # no display needed for the confusion-matrix plot
+from churnguard.config import Settings
+from churnguard.deployment import deploy
+from churnguard.ingestion import ingest
+from churnguard.scoring import score
+from churnguard.training import train
 
-# The modules read config.json from the current directory at import time,
-# so run the tests from the repository root.
 ROOT = Path(__file__).resolve().parents[1]
-os.chdir(ROOT)
-sys.path.insert(0, str(ROOT))
+PRACTICE_DATA = ROOT / "practicedata"
+TEST_DATA = ROOT / "testdata" / "testdata.csv"
 
 
 @pytest.fixture
 def sample_csv(tmp_path):
     """200 real rows from practicedata, written to a temporary CSV."""
-    import pandas as pd
-
     path = tmp_path / "sample.csv"
-    pd.read_csv(ROOT / "practicedata" / "train1.csv").head(200).to_csv(path, index=False)
+    pd.read_csv(PRACTICE_DATA / "train1.csv").head(200).to_csv(path, index=False)
     return path
+
+
+@pytest.fixture
+def workspace(tmp_path) -> Settings:
+    """Settings pointing at a throwaway copy of the project folders.
+
+    The source folder holds train1.csv; nothing is trained or deployed yet.
+    """
+    settings = Settings(
+        source_dir=tmp_path / "source",
+        ingested_dir=tmp_path / "ingested",
+        test_data=tmp_path / "testdata.csv",
+        model_dir=tmp_path / "models",
+        production_dir=tmp_path / "production",
+    )
+    settings.source_dir.mkdir()
+    shutil.copy(PRACTICE_DATA / "train1.csv", settings.source_dir)
+    shutil.copy(TEST_DATA, settings.test_data)
+    return settings
+
+
+@pytest.fixture
+def deployed(workspace) -> Settings:
+    """The workspace after a first full run: ingested, trained, scored and deployed."""
+    s = workspace
+    ingest(s.source_dir, s.ingested_dir)
+    train(s.ingested_dir / "finaldata.csv", s.model_dir)
+    score(s.model_dir, s.test_data, score_dir=s.model_dir)
+    deploy(s.model_dir, s.ingested_dir, s.production_dir)
+    return s

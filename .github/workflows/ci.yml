@@ -27,6 +27,9 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
+      - name: Smoke-test the command line
+        run: uv run churnguard --help
+
       - name: Test with coverage
         run: uv run pytest -q --cov --cov-report=term-missing --cov-report=xml
 

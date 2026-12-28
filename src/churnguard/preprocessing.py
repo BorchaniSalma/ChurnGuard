@@ -1,10 +1,6 @@
 """
-Risk Assessment System
-
 Shared data preparation, used by ingestion, training, scoring, diagnostics
 and the API so that every step sees the same features.
-
-Author : Salma Borchani
 """
 
 import pandas as pd
@@ -20,7 +16,7 @@ CATEGORY_ORDER = {
 }
 
 
-def encode_categoricals(df):
+def encode_categoricals(df: pd.DataFrame) -> pd.DataFrame:
     """
     Convert string columns to integer codes in a deterministic way.
 
@@ -41,7 +37,7 @@ def encode_categoricals(df):
     return result
 
 
-def clean_dataset(df_list):
+def clean_dataset(df_list: list[pd.DataFrame] | pd.DataFrame) -> pd.DataFrame:
     """
     Concatenate DataFrames, remove duplicate rows and encode string columns.
 
@@ -57,7 +53,7 @@ def clean_dataset(df_list):
     return encode_categoricals(result)
 
 
-def split_features_target(df):
+def split_features_target(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series | None]:
     """
     Split cleaned data into model features and target.
 

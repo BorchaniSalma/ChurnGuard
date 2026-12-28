@@ -16,8 +16,9 @@ venv/
 .env
 .env.*
 
-# Logs written by the cron job
+# Logs written by the cron job, and `churnguard api-report` output
 *.log
+apireturns.txt
 
 # Experiment tracking and generic data folders
 data/

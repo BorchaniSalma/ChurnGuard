@@ -1,3 +1,4 @@
 # Run the monitoring loop every 10 minutes. Replace /path/to/Risk-Assessment-System
 # with the folder of your clone, then install it with `crontab -e` (see README).
-*/10 * * * * cd /path/to/Risk-Assessment-System && python3 fullprocess.py >> fullprocess.log 2>&1
+# Use the full path of uv if cron cannot find it (`which uv`).
+*/10 * * * * cd /path/to/Risk-Assessment-System && uv run churnguard monitor >> monitor.log 2>&1
