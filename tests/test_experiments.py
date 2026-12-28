@@ -24,6 +24,7 @@ def test_compare_models_gives_every_metric_for_every_candidate(data):
 
 
 def test_tune_returns_valid_model_settings(data):
+    pytest.importorskip("optuna", reason="Optuna is in the optional experiments group")
     result = tune(data, trials=2, folds=2)
 
     assert set(result) >= {"best_params", "best_pr_auc", "default_pr_auc"}
