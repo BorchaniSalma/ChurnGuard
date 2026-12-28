@@ -38,7 +38,7 @@ path = "src/churnguard/__init__.py"
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
-    "pytest-cov==6.0.0",
+    "pytest-cov==7.1.0",
     "ruff==0.17.8",
     "pre-commit==4.7.0",
     "pytest-xdist>=3.9.0",
