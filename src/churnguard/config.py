@@ -15,6 +15,7 @@ Relative paths are relative to the folder you run from (the repository root).
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -33,20 +34,28 @@ class Settings(BaseSettings):
         protected_namespaces=(),  # allow field names that start with "model_"
     )
 
-    source_dir: Path = Path("sourcedata")
+    source_dir: Path = Path("data/source")
     """Folder where new batches of customer data (CSV) arrive."""
 
-    ingested_dir: Path = Path("ingesteddata")
+    ingested_dir: Path = Path("data/ingested")
     """Merged, cleaned data and the list of files it came from."""
 
-    test_data: Path = Path("testdata/testdata.csv")
+    test_data: Path = Path("data/test/testdata.csv")
     """Held-out data used to score models."""
 
-    model_dir: Path = Path("practicemodels")
+    model_dir: Path = Path("models/latest")
     """Where a newly trained model and its score are written."""
 
-    production_dir: Path = Path("production_deployment")
+    production_dir: Path = Path("models/production")
     """The deployed model, its score and the files it was trained on."""
+
+    f1_tolerance: float = Field(0.05, ge=0, le=1)
+    """Retrain when the deployed model's F1 on a new batch is more than this
+    below its F1 on the test data."""
+
+    psi_threshold: float = Field(0.1, gt=0)
+    """Retrain when any column of a new batch has a PSI (see drift.py) of at
+    least this against the training data. 0.1 means the population shifted."""
 
     api_url: str = "http://127.0.0.1:5000"
     """Base URL of the running API, used by `churnguard api-report`."""

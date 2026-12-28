@@ -29,14 +29,14 @@ The model predicts customer churn (`Exited`) from bank-customer data with a logi
 
 ```mermaid
 flowchart LR
-    cron([cron, every 10 min]) --> check{New CSV files<br/>in sourcedata/?}
+    cron([cron, every 10 min]) --> check{New CSV files<br/>in data/source/?}
     check -- no --> stop1([stop])
-    check -- yes --> ingest[Ingest<br/>merge, deduplicate, encode]
-    ingest --> drift{Deployed model<br/>scores lower on<br/>the new data?}
-    drift -- no --> stop2([keep deployed model])
-    drift -- yes --> train[Retrain]
+    check -- yes --> ingest[Ingest<br/>check the data contract,<br/>merge, deduplicate, encode]
+    ingest --> drift{Drift on the new files?<br/>F1 drop beyond tolerance<br/>or PSI of a column ≥ 0.1}
+    drift -- no --> stop2([keep deployed model,<br/>mark files as checked])
+    drift -- yes --> train[Retrain<br/>and profile the training data]
     train --> score[Score<br/>F1 on test data]
-    score --> deploy[Re-deploy<br/>model, score, ingested files]
+    score --> deploy[Re-deploy<br/>model, score, profile, ingested files]
     deploy --> report[Report<br/>confusion matrix]
 ```
 
@@ -44,20 +44,26 @@ Each step is a module of the `churnguard` package and a sub-command of the `chur
 
 | Step | Command | Module | Output |
 |---|---|---|---|
-| Ingest | `churnguard ingest` | `ingestion.py` | `ingesteddata/finaldata.csv`, `ingesteddata/ingestedfiles.txt` |
-| Train | `churnguard train` | `training.py` | `practicemodels/bettertrainedmodel.pkl` |
-| Score | `churnguard score` | `scoring.py` | `practicemodels/latestscore.txt` (F1 on `testdata/`) |
-| Deploy | `churnguard deploy` | `deployment.py` | copies the model, score and ingested-file list to `production_deployment/` |
-| Report | `churnguard report` | `reporting.py` | `practicemodels/confusionmatrix.png` (deployed model on test data) |
+| Ingest | `churnguard ingest` | `ingestion.py`, `contract.py` | `data/ingested/finaldata.csv`, `data/ingested/ingestedfiles.txt` |
+| Train | `churnguard train` | `training.py` | `models/latest/bettertrainedmodel.pkl`, `models/latest/reference_profile.json` |
+| Score | `churnguard score` | `scoring.py` | `models/latest/latestscore.txt` (F1 on `data/test/`) |
+| Deploy | `churnguard deploy` | `deployment.py` | copies the model, score, profile and ingested-file list to `models/production/` |
+| Report | `churnguard report` | `reporting.py` | `models/latest/confusionmatrix.png` (deployed model on test data) |
 | Diagnose | `churnguard diagnose` | `diagnostics.py` | summary statistics, missing-data %, step timings, outdated packages |
-| Orchestrate | `churnguard monitor` | `monitor.py` | runs the loop above once |
+| Orchestrate | `churnguard monitor` | `monitor.py`, `drift.py` | runs the loop above once |
+| Simulate | `churnguard simulate` | `simulation.py` | monthly batches in `data/simulated/`, with an optional made-up shock |
+| Replay | `churnguard replay` | `simulation.py` | runs the loop month by month in `runs/replay/` and prints the timeline |
 
 The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can be overridden with an environment variable such as `CHURNGUARD_MODEL_DIR` (see [`config.py`](src/churnguard/config.py)).
 
 ## Features
 
-- **New-data detection:** compares the files in `sourcedata/` with the list of files the deployed model was trained on.
-- **Drift detection:** scores the deployed model on the newly ingested data. If its F1 score is lower than the deployed score, it retrains and re-deploys.
+- **New-data detection:** compares the files in `data/source/` with the files the deployed model was trained on or has already checked.
+- **Data contract:** every incoming file is checked with Pandera (columns, types, value ranges, known countries, unique customers) before it is used, and a bad file is rejected with one line per broken rule.
+- **Drift detection, two signals:**
+  - *performance drift:* the deployed model's F1 on the new files is more than `f1_tolerance` (0.05) below its F1 on the test data;
+  - *data drift:* a column of the new files has a Population Stability Index of at least `psi_threshold` (0.1) against the profile of the model's training data. PSI needs no labels, so it can warn before anyone knows which customers left.
+- **Simulation and replay:** simulated monthly batches with a made-up economic shock, and a replay that shows month by month what the loop decides and why.
 - **Safe re-deployment:** the newly trained model is scored before it is deployed, and deployment checks every file before copying any, so production never ends up with a model and a score that don't match.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -84,13 +90,36 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 
 ## Results
 
-Baseline (v1, the original logistic regression), trained on the 8,000 customers of `practicedata/` and scored on the 2,000 held-out customers of `testdata/`:
+### Model
+
+Baseline (v1, the original logistic regression), trained on the 8,000 customers of `data/reference/` and scored on the 2,000 held-out customers of `data/test/`:
 
 | Accuracy | Precision | Recall | F1 |
 |---|---|---|---|
 | 0.801 | 0.450 | 0.069 | 0.119 |
 
 This baseline is weak, and the numbers show why accuracy alone misleads: 19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy. The model finds only 27 of the 393 customers who left. Improving it is step 3 of the [roadmap](docs/ROADMAP.md).
+
+### Drift detection (simulated data)
+
+`churnguard simulate && churnguard replay` with the default settings: a first model trained on `data/reference/train1.csv`, then 12 simulated months of 600 customers, with a made-up economic shock in Germany from July:
+
+| Month | Shock | F1 on new data | Highest PSI | Decision |
+|---|---|---|---|---|
+| 2025-01 | | 0.108 | EstimatedSalary 0.015 | kept |
+| 2025-02 | | 0.142 | Age 0.048 | kept |
+| 2025-03 | | 0.029 | CreditScore 0.019 | retrained (F1 drop) |
+| 2025-04 | | 0.160 | Age 0.024 | kept |
+| 2025-05 | | 0.157 | Age 0.017 | kept |
+| 2025-06 | | 0.054 | Balance 0.026 | retrained (F1 drop) |
+| 2025-07 | yes | 0.094 | **Balance 0.162** | retrained (F1 drop; PSI Balance) |
+| 2025-08 | yes | 0.034 | Balance 0.194 | retrained (PSI Balance) |
+| 2025-09 | yes | 0.053 | Balance 0.124 | retrained (PSI Balance) |
+| 2025-10 | yes | 0.034 | Balance 0.144 | retrained (PSI Balance) |
+| 2025-11 | yes | 0.127 | Balance 0.130 | retrained (PSI Balance) |
+| 2025-12 | yes | 0.058 | Balance 0.088 | kept |
+
+PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The F1 signal raises two false alarms before the shock: with this weak model, F1 on 600 customers is mostly noise.
 
 ## How to run
 
@@ -114,15 +143,15 @@ No uv? `pip install -r requirements.txt -e . pytest` also works: `requirements.t
 
 ### 2. Train and deploy a first model
 
-Ingestion reads new data from `sourcedata/`. Start with the practice data:
+A model trained on `data/reference/` is already deployed in `models/production/`. To rebuild it, copy the reference data to `data/source/`, where ingestion reads new data:
 
 ```bash
-cp practicedata/*.csv sourcedata/
-churnguard ingest        # -> ingesteddata/finaldata.csv
-churnguard train         # -> practicemodels/bettertrainedmodel.pkl
-churnguard score         # -> practicemodels/latestscore.txt
-churnguard deploy        # -> production_deployment/
-churnguard report        # -> practicemodels/confusionmatrix.png
+cp data/reference/*.csv data/source/
+churnguard ingest        # -> data/ingested/finaldata.csv
+churnguard train         # -> models/latest/bettertrainedmodel.pkl and its data profile
+churnguard score         # -> models/latest/latestscore.txt
+churnguard deploy        # -> models/production/
+churnguard report        # -> models/latest/confusionmatrix.png
 churnguard diagnose      # prints the diagnostics as JSON
 ```
 
@@ -130,18 +159,30 @@ churnguard diagnose      # prints the diagnostics as JSON
 
 ```bash
 churnguard serve         # http://localhost:5000
-churnguard api-report    # in a second terminal; writes practicemodels/apireturns.txt
+churnguard api-report    # in a second terminal; writes models/latest/apireturns.txt
 ```
 
 In production, run it with gunicorn instead: `gunicorn "churnguard.api:create_app()"`.
 
 ### 4. Run the monitoring loop
 
-Drop a new CSV file with the same columns into `sourcedata/`, then run:
+Drop a new CSV file with the same columns into `data/source/`, then run:
 
 ```bash
 churnguard monitor
 ```
+
+It prints what it decided and the numbers behind it (F1 on the new data, highest PSI).
+
+### 4b. Watch it react to a simulated shock
+
+```bash
+churnguard simulate      # 12 months in data/simulated/, shock from month 7
+churnguard replay        # runs the loop month by month in runs/replay/
+churnguard simulate --scenario none   # the same months without the shock
+```
+
+The replay works in its own folder and never touches `models/production/`.
 
 It stops if there is no new data, or if the deployed model does not score worse on it. Otherwise it retrains, re-deploys and reports.
 
@@ -155,7 +196,7 @@ It stops if there is no new data, or if the deployed model does not score worse 
 
 | Method | Endpoint | Returns |
 |---|---|---|
-| POST | `/prediction` with `{"file_name": "testdata/testdata.csv"}` | Predictions of the deployed model for that file |
+| POST | `/prediction` with `{"file_name": "data/test/testdata.csv"}` | Predictions of the deployed model for that file |
 | GET | `/scoring` | F1 score of the deployed model |
 | GET | `/summarystats` | Mean, median and standard deviation of each numeric column |
 | GET | `/diagnostics` | Missing-data %, step timings and outdated packages |
@@ -164,7 +205,7 @@ It stops if there is no new data, or if the deployed model does not score worse 
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
-     -d '{"file_name": "testdata/testdata.csv"}' localhost:5000/prediction
+     -d '{"file_name": "data/test/testdata.csv"}' localhost:5000/prediction
 curl localhost:5000/scoring
 ```
 
@@ -179,29 +220,36 @@ curl localhost:5000/scoring
 │   ├── config.py            Typed settings (churnguard.toml, CHURNGUARD_* variables)
 │   ├── artifacts.py         Names of the files the steps share, and how to read and write them
 │   ├── preprocessing.py     Shared cleaning, encoding and feature selection
+│   ├── contract.py          The data contract every incoming file is checked against
 │   ├── ingestion.py         Merge new CSV files, find files not seen yet
 │   ├── training.py          Train the logistic regression
 │   ├── scoring.py           F1 score of a model on a dataset
 │   ├── deployment.py        Copy model, score and file list to production
+│   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> re-deploy)
+│   ├── simulation.py        Simulated months with a made-up shock, and the replay
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
 │   ├── api.py               Flask API
 │   └── api_client.py        Calls every endpoint and saves the responses
 ├── docs/                    Roadmap, design decisions and step notes
 ├── cronjob.txt              Cron schedule
-├── sourcedata/              New data arrives here
-├── practicedata/            Training data (train1.csv, train2.csv)
-├── testdata/                Test data for scoring
-├── ingesteddata/            Merged, cleaned data
-├── practicemodels/          Latest trained model, score and report
-├── production_deployment/   Deployed model, score and ingested-file list
+├── data/
+│   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
+│   ├── test/                Held-out test data for scoring
+│   ├── source/              New data arrives here
+│   ├── ingested/            Merged, cleaned data (generated)
+│   └── simulated/           Simulated months (generated)
+├── models/
+│   ├── latest/              Newest trained model, score and report (generated)
+│   └── production/          Deployed model, score, data profile and file records
+├── runs/replay/             Replay workspace (generated)
 └── tests/                   pytest suite
 ```
 
 ## Roadmap
 
-ChurnGuard is being rebuilt step by step into a production-style ML platform: a stronger model, data validation, an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift monitoring with Evidently, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
+ChurnGuard is being rebuilt step by step into a production-style ML platform: a stronger model, an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 

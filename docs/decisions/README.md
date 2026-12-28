@@ -11,3 +11,6 @@ edited after it is merged; a new record replaces it instead.
 | [0002](0002-typed-settings.md) | Typed settings with pydantic-settings, a TOML file and environment variables | 1 |
 | [0003](0003-command-line.md) | One `churnguard` command with a sub-command per step (Typer) | 1 |
 | [0004](0004-fail-loudly.md) | Steps that change production fail loudly instead of logging and going on | 1 |
+| [0005](0005-data-contract.md) | Check every incoming file against a data contract (Pandera) | 2 |
+| [0006](0006-two-drift-signals.md) | Detect drift with two signals: F1 on the new files and PSI on the inputs | 2 |
+| [0007](0007-simulated-months.md) | Demonstrate drift with clearly labelled simulated months, replayed in a separate workspace | 2 |

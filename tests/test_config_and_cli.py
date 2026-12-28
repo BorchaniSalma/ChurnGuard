@@ -20,7 +20,7 @@ def test_settings_come_from_the_toml_file_then_environment(tmp_path, monkeypatch
 
     assert s.model_dir == Path("from_toml")
     assert s.source_dir == Path("from_env")  # environment wins over the file
-    assert s.production_dir == Path("production_deployment")  # default
+    assert s.production_dir == Path("models/production")  # default
 
 
 def test_a_typo_in_the_settings_file_is_an_error(tmp_path, monkeypatch):
@@ -61,3 +61,15 @@ def test_cli_manual_lifecycle(cli_settings):
     result = runner.invoke(app, ["diagnose", "--no-outdated"])
     assert result.exit_code == 0, result.output
     assert '"execution_time"' in result.output
+
+
+def test_cli_simulate_and_replay(tmp_path):
+    batches, workspace = tmp_path / "batches", tmp_path / "replay"
+    result = runner.invoke(app, ["simulate", "--months", "2", "--shock-month", "2", "--output", str(batches)])
+    assert result.exit_code == 0, result.output
+    assert "2 simulated months" in result.output
+
+    result = runner.invoke(app, ["replay", "--batches", str(batches), "--workspace", str(workspace)])
+    assert result.exit_code == 0, result.output
+    assert "2025-02  yes" in result.output
+    assert "retrained" in result.output

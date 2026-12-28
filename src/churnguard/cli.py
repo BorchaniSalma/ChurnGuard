@@ -8,11 +8,14 @@ Run `churnguard --help` to list them.
 
 import json
 import logging
+from pathlib import Path
+from typing import Annotated
 
 import typer
 
 from churnguard import __version__
 from churnguard.config import get_settings
+from churnguard.simulation import Scenario
 
 app = typer.Typer(help="ChurnGuard: monitor, retrain and re-deploy a churn model.", no_args_is_help=True)
 
@@ -25,8 +28,10 @@ def _version(value: bool) -> None:
 
 @app.callback()
 def main(
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show debug logs."),
-    version: bool = typer.Option(False, "--version", callback=_version, is_eager=True, help="Show the version."),
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show debug logs.")] = False,
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Show the version.")
+    ] = False,
 ) -> None:
     """Set up logging once for every command."""
     logging.basicConfig(
@@ -77,9 +82,19 @@ def deploy() -> None:
 @app.command()
 def monitor() -> None:
     """Run the monitoring loop once: check for new data and drift, retrain if needed."""
-    from churnguard.monitor import run_once
+    from churnguard.monitor import Outcome, run_once
 
-    typer.echo(run_once(get_settings()).value)
+    result = run_once(get_settings())
+    typer.echo(result.outcome.value)
+    if result.outcome is not Outcome.NO_NEW_DATA:
+        typer.echo(f"  new files: {', '.join(result.new_files)}")
+        typer.echo(
+            f"  F1 of the deployed model: {result.deployed_f1:.3f} on test data, {result.batch_f1:.3f} on new data"
+        )
+        top = ", ".join(f"{column} {value:.3f}" for column, value in list(result.psi.items())[:3])
+        typer.echo(f"  highest PSI: {top}")
+    if result.new_model_f1 is not None:
+        typer.echo(f"  F1 of the new model on test data: {result.new_model_f1:.3f}")
 
 
 @app.command()
@@ -93,7 +108,7 @@ def report() -> None:
 
 @app.command()
 def diagnose(
-    outdated: bool = typer.Option(True, help="Check PyPI for outdated dependencies (needs network)."),
+    outdated: Annotated[bool, typer.Option(help="Check PyPI for outdated dependencies (needs network).")] = True,
 ) -> None:
     """Print data, timing and dependency diagnostics as JSON."""
     from churnguard import diagnostics
@@ -124,3 +139,60 @@ def api_report() -> None:
 
     s = get_settings()
     typer.echo(f"Saved {collect_api_report(s.api_url, s.test_data, s.model_dir)}")
+
+
+@app.command()
+def simulate(
+    months: Annotated[int, typer.Option(min=1, help="Number of monthly batches.")] = 12,
+    rows: Annotated[int, typer.Option(min=50, help="Customers per month.")] = 600,
+    scenario: Annotated[Scenario, typer.Option(help="What changes from the shock month on.")] = Scenario.ECONOMIC_SHOCK,
+    shock_month: Annotated[int, typer.Option(min=1, help="First month of the shock (1 = the first month).")] = 7,
+    seed: Annotated[int, typer.Option(help="Random seed: the same seed gives the same batches.")] = 42,
+    pool: Annotated[Path, typer.Option(help="Real customers to sample from.")] = Path("data/reference/train2.csv"),
+    output: Annotated[Path, typer.Option(help="Where to write the batches.")] = Path("data/simulated"),
+) -> None:
+    """Simulate monthly batches of customers, with an optional made-up shock."""
+    import pandas as pd
+
+    from churnguard.simulation import simulate_batches
+
+    paths = simulate_batches(
+        pd.read_csv(pool),
+        output,
+        months=months,
+        rows_per_month=rows,
+        scenario=scenario,
+        shock_month=shock_month,
+        seed=seed,
+    )
+    typer.echo(f"Wrote {len(paths)} simulated months to {output} (scenario: {scenario.value})")
+
+
+@app.command()
+def replay(
+    batches: Annotated[Path, typer.Option(help="Batches written by `churnguard simulate`.")] = Path("data/simulated"),
+    workspace: Annotated[Path, typer.Option(help="Folder for the replay (recreated each time).")] = Path("runs/replay"),
+    reference: Annotated[Path, typer.Option(help="Data the first model is trained on.")] = Path(
+        "data/reference/train1.csv"
+    ),
+) -> None:
+    """Replay the monitoring loop month by month over simulated batches."""
+    from churnguard.simulation import REPLAY_FILE
+    from churnguard.simulation import replay as run
+
+    s = get_settings()
+    timeline = run(
+        batches,
+        workspace,
+        reference_file=reference,
+        test_data=s.test_data,
+        f1_tolerance=s.f1_tolerance,
+        psi_threshold=s.psi_threshold,
+    )
+    typer.echo(f"\n{'month':<8} {'shock':<6} {'F1 new data':>11} {'top PSI':>18}  decision")
+    for row in timeline.itertuples():
+        psi = f"{row.top_psi_column} {row.top_psi:.3f}"
+        decision = f"retrained ({row.reasons})" if row.outcome == "REDEPLOYED" else "kept"
+        shock = "yes" if row.shocked else ""
+        typer.echo(f"{row.month:<8} {shock:<6} {row.batch_f1:>11.3f} {psi:>18}  {decision}")
+    typer.echo(f"\nSaved to {workspace / REPLAY_FILE}")

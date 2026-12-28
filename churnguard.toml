@@ -3,9 +3,15 @@
 #   CHURNGUARD_MODEL_DIR=/tmp/models churnguard train
 # See src/churnguard/config.py for what each setting means.
 
-source_dir = "sourcedata"
-ingested_dir = "ingesteddata"
-test_data = "testdata/testdata.csv"
-model_dir = "practicemodels"
-production_dir = "production_deployment"
+source_dir = "data/source"
+ingested_dir = "data/ingested"
+test_data = "data/test/testdata.csv"
+model_dir = "models/latest"
+production_dir = "models/production"
 api_url = "http://127.0.0.1:5000"
+
+# When to retrain (see src/churnguard/drift.py):
+# the deployed model's F1 on a new batch is more than f1_tolerance below its test F1,
+f1_tolerance = 0.05
+# or a column of the batch has a Population Stability Index of at least psi_threshold.
+psi_threshold = 0.1

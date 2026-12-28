@@ -11,15 +11,15 @@ from churnguard.scoring import score
 from churnguard.training import train
 
 ROOT = Path(__file__).resolve().parents[1]
-PRACTICE_DATA = ROOT / "practicedata"
-TEST_DATA = ROOT / "testdata" / "testdata.csv"
+REFERENCE_DATA = ROOT / "data" / "reference"
+TEST_DATA = ROOT / "data" / "test" / "testdata.csv"
 
 
 @pytest.fixture
 def sample_csv(tmp_path):
-    """200 real rows from practicedata, written to a temporary CSV."""
+    """200 real rows from the reference data, written to a temporary CSV."""
     path = tmp_path / "sample.csv"
-    pd.read_csv(PRACTICE_DATA / "train1.csv").head(200).to_csv(path, index=False)
+    pd.read_csv(REFERENCE_DATA / "train1.csv").head(200).to_csv(path, index=False)
     return path
 
 
@@ -37,7 +37,7 @@ def workspace(tmp_path) -> Settings:
         production_dir=tmp_path / "production",
     )
     settings.source_dir.mkdir()
-    shutil.copy(PRACTICE_DATA / "train1.csv", settings.source_dir)
+    shutil.copy(REFERENCE_DATA / "train1.csv", settings.source_dir)
     shutil.copy(TEST_DATA, settings.test_data)
     return settings
 

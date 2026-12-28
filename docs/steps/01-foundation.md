@@ -1,6 +1,6 @@
 # Step 1: Foundation
 
-**Branch:** `refactor/churnguard-foundation`
+**Branch:** `refactor/churnguard-foundation` (merged)
 
 ## What changed
 

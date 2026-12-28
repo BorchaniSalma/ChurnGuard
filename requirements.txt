@@ -49,6 +49,8 @@ matplotlib==3.11.2
     #   seaborn
 mdurl==0.1.2
     # via markdown-it-py
+mypy-extensions==1.2.0
+    # via typing-inspect
 narwhals==2.31.0
     # via scikit-learn
 numpy==2.4.6
@@ -61,15 +63,20 @@ numpy==2.4.6
     #   scipy
     #   seaborn
 packaging==26.4
-    # via matplotlib
+    # via
+    #   matplotlib
+    #   pandera
 pandas==3.1.2
     # via
     #   churnguard
     #   seaborn
+pandera==0.37.1
+    # via churnguard
 pillow==13.0.0
     # via matplotlib
 pydantic==2.14.4
     # via
+    #   pandera
     #   pydantic-settings
     #   typer
 pydantic-core==2.50.5
@@ -100,14 +107,21 @@ shellingham==1.5.4
     # via typer
 threadpoolctl==3.8.0
     # via scikit-learn
+typeguard==4.7.0
+    # via pandera
 typer==0.30.1
     # via churnguard
 typing-extensions==4.16.0
     # via
+    #   pandera
     #   pydantic
     #   pydantic-core
     #   pydantic-settings
+    #   typeguard
+    #   typing-inspect
     #   typing-inspection
+typing-inspect==0.9.0
+    # via pandera
 typing-inspection==0.4.5
     # via
     #   pydantic

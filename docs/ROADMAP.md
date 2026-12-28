@@ -17,8 +17,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 
 | # | Step | Status |
 |---|---|---|
-| 1 | **Foundation:** fix the retrain-scoring bug; installable `churnguard` package, typed settings, `churnguard` command, tests | In review ([note](steps/01-foundation.md)) |
-| 2 | **Data:** `data/` folder layout, a data contract (Pandera) checked before training, and a simulator that replays monthly batches with drift you control | Planned |
+| 1 | **Foundation:** fix the retrain-scoring bug; installable `churnguard` package, typed settings, `churnguard` command, tests | Done ([note](steps/01-foundation.md)) |
+| 2 | **Data and drift:** `data/` and `models/` layout, a data contract (Pandera) on every incoming file, drift detection on the new files only (F1 and PSI), a simulator with a made-up shock and a month-by-month replay | In review ([note](steps/02-data-and-drift.md)) |
 | 3 | **Better model:** scikit-learn pipeline (one-hot encoding, scaling), logistic regression vs gradient boosting (LightGBM), tuning (Optuna), calibrated probabilities and a decision threshold chosen for the business cost; real before/after results | Planned |
 | 4 | **Model registry:** MLflow tracking and registry with champion and challenger; a promotion gate so a worse model is never deployed | Planned |
 | 5 | **Serving:** FastAPI with validated JSON requests, Docker image | Planned |
@@ -26,7 +26,7 @@ choices are in [decisions/](decisions/), and each step has a short note in
 
 ## Phase 2: monitoring and responsible ML
 
-- Drift and model-quality reports with Evidently.
+- Drift and model-quality reports with Evidently, on top of the PSI check from step 2.
 - Prometheus metrics and a Grafana dashboard with alerts.
 - Fairness checks by gender and country, as part of the promotion gate.
 - SHAP explanations for each prediction.
@@ -47,8 +47,10 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | Limitation | Fixed in |
 |---|---|
 | A retrained model is deployed even if it scores worse than the current one. Replaying a drifted batch deployed a model with F1 0.083 in place of one with 0.119. | Step 4 (promotion gate) |
-| The drift check compares the deployed model's F1 on all ingested data (which includes its own training data) with its F1 on the test data, and any small dip triggers retraining. | Step 2, then Evidently in phase 2 |
-| When new files cause no drift they are not recorded, so every run ingests them again. | Step 6 |
+| ~~The drift check compares the deployed model's F1 on all ingested data (which includes its own training data) with its F1 on the test data, and any small dip triggers retraining.~~ | Done in step 2: new files only, a tolerance, and PSI |
+| ~~When new files cause no drift they are not recorded, so every run ingests them again.~~ | Done in step 2 (`checkedfiles.txt`) |
+| ~~The committed model was pickled with scikit-learn 1.4, which gives a version warning.~~ | Done in step 2 (retrained); pickles are replaced in step 4 (MLflow) |
+| The model is weak: it finds 27 of the 393 customers who left (recall 0.069), and its F1 on a month of customers is mostly noise (two false alarms in the replay). Features are not scaled and categories are ordinal codes. | Step 3 |
 | `/prediction` reads a CSV file on the server from a path in the request. | Step 5 (JSON records) |
-| The committed model was pickled with scikit-learn 1.4, which gives a version warning; pickles must never come from untrusted sources. | Step 4 (MLflow) |
-| The model is weak: it finds 27 of the 393 customers who left (recall 0.069). Features are not scaled and categories are ordinal codes. | Step 3 |
+| Retraining uses all the data ever received, with the same weight; after a lasting change, recent months should count more. | Step 6 (training window) |
+| After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. | Phase 2 (rolling evaluation set) |

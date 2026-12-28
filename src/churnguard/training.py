@@ -9,7 +9,8 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 
-from churnguard.artifacts import save_model
+from churnguard.artifacts import save_model, save_profile
+from churnguard.drift import build_profile, monitored_columns
 from churnguard.preprocessing import split_features_target
 from churnguard.scoring import classification_metrics
 
@@ -23,7 +24,8 @@ def build_model() -> LogisticRegression:
 
 def train(data_file: Path, model_dir: Path) -> Path:
     """
-    Train the model on data_file and save it in model_dir.
+    Train the model on data_file and save it in model_dir, with the profile
+    of its training data (used to detect data drift, see drift.py).
 
     20% of the data is held out to log validation metrics; the model is
     scored on the separate test data by scoring.score.
@@ -35,7 +37,8 @@ def train(data_file: Path, model_dir: Path) -> Path:
     Returns:
         Path of the saved model.
     """
-    X, y = split_features_target(pd.read_csv(data_file))
+    data = pd.read_csv(data_file)
+    X, y = split_features_target(data)
     X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=0)
 
     model = build_model().fit(X_train, y_train)
@@ -43,5 +46,6 @@ def train(data_file: Path, model_dir: Path) -> Path:
     logger.info("Validation metrics: %s", classification_metrics(y_val, model.predict(X_val)))
 
     path = save_model(model, model_dir)
+    save_profile(build_profile(monitored_columns(data)), model_dir)
     logger.info("Model saved to %s", path)
     return path
