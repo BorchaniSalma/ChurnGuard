@@ -20,7 +20,7 @@ def test_settings_come_from_the_toml_file_then_environment(tmp_path, monkeypatch
 
     assert s.model_dir == Path("from_toml")
     assert s.source_dir == Path("from_env")  # environment wins over the file
-    assert s.production_dir == Path("production_deployment")  # default
+    assert s.production_dir == Path("models/production")  # default
 
 
 def test_a_typo_in_the_settings_file_is_an_error(tmp_path, monkeypatch):

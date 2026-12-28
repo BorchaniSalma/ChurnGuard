@@ -3,9 +3,9 @@
 #   CHURNGUARD_MODEL_DIR=/tmp/models churnguard train
 # See src/churnguard/config.py for what each setting means.
 
-source_dir = "sourcedata"
-ingested_dir = "ingesteddata"
-test_data = "testdata/testdata.csv"
-model_dir = "practicemodels"
-production_dir = "production_deployment"
+source_dir = "data/source"
+ingested_dir = "data/ingested"
+test_data = "data/test/testdata.csv"
+model_dir = "models/latest"
+production_dir = "models/production"
 api_url = "http://127.0.0.1:5000"

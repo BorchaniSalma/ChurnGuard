@@ -33,19 +33,19 @@ class Settings(BaseSettings):
         protected_namespaces=(),  # allow field names that start with "model_"
     )
 
-    source_dir: Path = Path("sourcedata")
+    source_dir: Path = Path("data/source")
     """Folder where new batches of customer data (CSV) arrive."""
 
-    ingested_dir: Path = Path("ingesteddata")
+    ingested_dir: Path = Path("data/ingested")
     """Merged, cleaned data and the list of files it came from."""
 
-    test_data: Path = Path("testdata/testdata.csv")
+    test_data: Path = Path("data/test/testdata.csv")
     """Held-out data used to score models."""
 
-    model_dir: Path = Path("practicemodels")
+    model_dir: Path = Path("models/latest")
     """Where a newly trained model and its score are written."""
 
-    production_dir: Path = Path("production_deployment")
+    production_dir: Path = Path("models/production")
     """The deployed model, its score and the files it was trained on."""
 
     api_url: str = "http://127.0.0.1:5000"
