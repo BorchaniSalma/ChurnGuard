@@ -12,7 +12,7 @@ import logging
 from contextlib import asynccontextmanager
 
 import pandas as pd
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from churnguard import __version__, diagnostics
@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     other deployments) can give it their own settings and registry.
     """
     s = settings or get_settings()
-    champion = ChampionCache(registry or Registry(s.mlflow_dir))
+    champion = ChampionCache(registry or Registry.from_settings(s))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -103,11 +103,13 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @app.get("/diagnostics", tags=["operations"])
     def diagnostics_report() -> dict:
-        """Missing data, pipeline timing and outdated dependencies. Takes a few seconds."""
-        return {
-            "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-            "execution_time": diagnostics.execution_time(s.source_dir, s.model),
-            "outdated_packages": diagnostics.outdated_packages(),
-        }
+        """The latest diagnostics report (missing data, pipeline timing, outdated dependencies).
+
+        Produced by the scheduled diagnostics flow or `churnguard diagnose`, never in the request.
+        """
+        report = diagnostics.latest_report(s.reports_dir)
+        if report is None:
+            raise HTTPException(404, "No diagnostics report yet: run `churnguard diagnose` or the diagnostics flow")
+        return report
 
     return app

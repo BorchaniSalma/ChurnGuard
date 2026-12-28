@@ -38,16 +38,18 @@ def collect_api_report(client: httpx2.Client, test_data: Path, output_dir: Path)
     """
     Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-    def call(method: str, endpoint: str, **kwargs):
+    def call(method: str, endpoint: str, allowed: tuple[int, ...] = (), **kwargs):
         response = client.request(method, endpoint, **kwargs)
-        response.raise_for_status()
+        if response.status_code not in allowed:
+            response.raise_for_status()
         return response.json()
 
     report = {
         "predict": call("POST", "/predict", json={"customers": customers_from_csv(test_data)[:1000]}),
         "model": call("GET", "/model"),
         "summarystats": call("GET", "/summarystats"),
-        "diagnostics": call("GET", "/diagnostics"),
+        # 404 until the diagnostics flow or `churnguard diagnose` has run: recorded as it is
+        "diagnostics": call("GET", "/diagnostics", allowed=(404,)),
     }
     path = Path(output_dir) / REPORT_FILE
     path.write_text(json.dumps(report))

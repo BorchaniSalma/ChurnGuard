@@ -38,6 +38,9 @@ def main(
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # Prefect's client logs every HTTP request at INFO: keep only problems
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.DEBUG if verbose else logging.WARNING)
 
 
 @app.command()
@@ -57,12 +60,32 @@ def train() -> None:
     from churnguard.training import train_candidate
 
     s = get_settings()
-    registry = Registry(s.mlflow_dir)
+    registry = Registry.from_settings(s)
     version = train_candidate(s, registry)
     metrics = registry.load(version).metrics
     typer.echo(f"Registered version {version} as the challenger")
     typer.echo(", ".join(f"{name} {metrics[f'test_{name}']:.3f}" for name in ["f1", "recall", "precision", "roc_auc"]))
     typer.echo("Next: `churnguard promote` to put it through the promotion gate")
+
+
+@app.command()
+def bootstrap() -> None:
+    """If there is no champion yet, ingest, train and promote a first model; otherwise do nothing."""
+    from churnguard.ingestion import ingest
+    from churnguard.promotion import evaluate_and_promote
+    from churnguard.registry import CHAMPION, Registry
+    from churnguard.training import train_candidate
+
+    s = get_settings()
+    registry = Registry.from_settings(s)
+    champion = registry.version_of(CHAMPION)
+    if champion is not None:
+        typer.echo(f"Version {champion} is the champion: nothing to do")
+        return
+    ingest(s.source_dir, s.ingested_dir)
+    version = train_candidate(s, registry)
+    decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance)
+    typer.echo(f"Version {version}: {decision.reason}")
 
 
 @app.command()
@@ -75,7 +98,7 @@ def promote(
     from churnguard.registry import CHALLENGER, Registry
 
     s = get_settings()
-    registry = Registry(s.mlflow_dir)
+    registry = Registry.from_settings(s)
     if version is None:
         version = registry.version_of(CHALLENGER)
     if version is None:
@@ -95,7 +118,11 @@ def ui(port: Annotated[int, typer.Option(help="Port of the web interface.")] = 5
 
     from churnguard.registry import Registry
 
-    registry = Registry(get_settings().mlflow_dir)
+    s = get_settings()
+    if s.tracking_uri:
+        typer.echo(f"The registry is the MLflow server at {s.tracking_uri}: its web interface is there")
+        return
+    registry = Registry.local(s.mlflow_dir)
     typer.echo(f"MLflow UI on http://127.0.0.1:{port} (Ctrl+C to stop)")
     command = [sys.executable, "-m", "mlflow", "ui", "--backend-store-uri", registry.tracking_uri, "--port", str(port)]
     # The UI is a separate program: pass on the settings that keep it local and quiet
@@ -107,7 +134,7 @@ def models() -> None:
     """List the registered model versions, newest first."""
     from churnguard.registry import Registry
 
-    rows = Registry(get_settings().mlflow_dir).versions()
+    rows = Registry.from_settings(get_settings()).versions()
     if not rows:
         typer.echo("No model registered yet: run `churnguard train`")
         return
@@ -140,7 +167,7 @@ def report() -> None:
     from churnguard.reporting import save_confusion_matrix
 
     s = get_settings()
-    champion = Registry(s.mlflow_dir).load(CHAMPION)
+    champion = Registry.from_settings(s).load(CHAMPION)
     typer.echo(f"Saved {save_confusion_matrix(champion.model, s.test_data, s.reports_dir)}")
 
 
@@ -148,18 +175,23 @@ def report() -> None:
 def diagnose(
     outdated: Annotated[bool, typer.Option(help="Check PyPI for outdated dependencies (needs network).")] = True,
 ) -> None:
-    """Print data, timing and dependency diagnostics as JSON."""
+    """Run the data, timing and dependency diagnostics; print and save them (the API serves them)."""
     from churnguard import diagnostics
-    from churnguard.artifacts import MERGED_DATA
+
+    typer.echo(json.dumps(diagnostics.run_report(get_settings(), outdated=outdated), indent=2))
+
+
+@app.command()
+def schedule() -> None:
+    """Run the monitoring and diagnostics flows on their schedules, with Prefect (replaces cron)."""
+    from churnguard.flows import serve_flows
 
     s = get_settings()
-    result = {
-        "summary_statistics": diagnostics.summary_statistics(s.ingested_dir / MERGED_DATA),
-        "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-        "execution_time": diagnostics.execution_time(s.source_dir, s.model),
-        "outdated_packages": diagnostics.outdated_packages() if outdated else "skipped",
-    }
-    typer.echo(json.dumps(result, indent=2))
+    typer.echo(
+        f"Monitoring every {s.monitor_every_minutes} min, diagnostics every {s.diagnostics_every_minutes} min"
+        " (Ctrl+C to stop)"
+    )
+    serve_flows()
 
 
 @app.command()

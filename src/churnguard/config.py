@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     """MLflow tracking database and artifacts: every trained model and its
     metrics, with the champion and challenger aliases (see registry.py)."""
 
+    tracking_uri: str | None = None
+    """An MLflow server (http://host:port) to use instead of mlflow_dir, as in
+    docker compose. Unset: the registry is the folder mlflow_dir."""
+
     reports_dir: Path = Path("reports")
     """Reports written on demand: confusion matrix, API answers, comparisons."""
 
@@ -93,6 +97,12 @@ class Settings(BaseSettings):
     promotion_tolerance: float = Field(0.03, ge=0, le=1)
     """Promote a challenger unless its test F1 is more than this below the
     champion's (see promotion.py)."""
+
+    monitor_every_minutes: int = Field(10, ge=1)
+    """How often the monitoring flow runs, with `churnguard schedule`."""
+
+    diagnostics_every_minutes: int = Field(60, ge=1)
+    """How often the diagnostics flow runs, with `churnguard schedule`."""
 
     api_url: str = "http://127.0.0.1:8000"
     """Base URL of the running API, used by `churnguard api-report`."""
