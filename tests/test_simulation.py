@@ -70,8 +70,10 @@ def test_replay_detects_the_shock_with_psi(tmp_path, pool):
     assert len(timeline) == 3
     before, shock = timeline.iloc[:2], timeline.iloc[2]
     assert (before["top_psi"] < 0.1).all()
-    assert shock["outcome"] == "REDEPLOYED"
+    assert shock["outcome"] in {"PROMOTED", "REJECTED"}
     assert "PSI Balance" in shock["reasons"]
+    assert shock["challenger"] == 2
+    assert (before["champion"] == 1).all()
     assert (workspace / "replay.csv").exists()
 
 

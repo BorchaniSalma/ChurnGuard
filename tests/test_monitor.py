@@ -1,9 +1,11 @@
 import pandas as pd
 import pytest
 
-from churnguard.artifacts import read_ingested_record, read_score
+from churnguard.artifacts import read_record
 from churnguard.monitor import Outcome, drift_detected, run_once
+from churnguard.registry import CHAMPION
 from churnguard.scoring import score
+from churnguard.simulation import simulate_batches
 from tests.conftest import REFERENCE_DATA
 
 
@@ -15,48 +17,57 @@ def test_drift_detected():
     assert drift_detected(deployed_score=0.6, new_score=0.54, tolerance=0.05)
 
 
-def test_no_new_data(deployed):
-    assert run_once(deployed).outcome is Outcome.NO_NEW_DATA
+def test_no_new_data(deployed, registry):
+    result = run_once(deployed, registry)
+    assert result.outcome is Outcome.NO_NEW_DATA
+    assert result.champion_version == 1
 
 
-def test_a_normal_batch_is_checked_once_and_kept(deployed):
+def test_a_normal_batch_is_checked_once_and_kept(deployed, registry):
     s = deployed
     # Customers the model has not seen, from the same population
     pd.read_csv(REFERENCE_DATA / "train2.csv").head(1500).to_csv(s.source_dir / "batch_2.csv", index=False)
-    model = (s.production_dir / "bettertrainedmodel.pkl").read_bytes()
 
-    result = run_once(s)
+    result = run_once(s, registry)
 
     assert result.outcome is Outcome.NO_DRIFT, result
     assert result.drifted_columns == []
     assert max(result.psi.values()) < s.psi_threshold
-    assert (s.production_dir / "bettertrainedmodel.pkl").read_bytes() == model
-    # Recorded as checked: the next run does not look at it again
-    assert read_ingested_record(s.production_dir / "checkedfiles.txt") == {"batch_2.csv"}
-    assert run_once(s).outcome is Outcome.NO_NEW_DATA
+    assert registry.version_of(CHAMPION) == 1
+    assert read_record(s.ingested_dir / "checkedfiles.txt") == {"batch_2.csv"}
+    assert run_once(s, registry).outcome is Outcome.NO_NEW_DATA
 
 
-def test_drift_retrains_and_deploys_the_new_model_with_its_own_score(deployed):
+def test_drift_with_bad_labels_trains_a_challenger_that_the_gate_rejects(deployed, registry):
     s = deployed
-    old_model = (s.production_dir / "bettertrainedmodel.pkl").read_bytes()
-
-    # A batch where the labels of half the customers flipped: many more of
-    # them leave, which is drift in the target (label drift).
-    batch = pd.read_csv(s.test_data).sample(1000, random_state=1)
-    flipped = batch.index[:500]
-    batch.loc[flipped, "Exited"] = 1 - batch.loc[flipped, "Exited"]
+    # A batch whose labels are all inverted, as if a broken feed had swapped
+    # "left" and "stayed". The retrained model is worse, so it must not replace
+    # the champion (in step 1, it would have been deployed).
+    batch = pd.read_csv(REFERENCE_DATA / "train2.csv").head(2000)
+    batch["Exited"] = 1 - batch["Exited"]
     batch.to_csv(s.source_dir / "batch_2.csv", index=False)
 
-    result = run_once(s)
+    result = run_once(s, registry)
 
-    assert result.outcome is Outcome.REDEPLOYED
-    assert result.new_files == ["batch_2.csv"]
     assert "Exited" in result.drifted_columns
-    assert (s.production_dir / "bettertrainedmodel.pkl").read_bytes() != old_model
-    assert read_ingested_record(s.production_dir / "ingestedfiles.txt") == {"train1.csv", "batch_2.csv"}
-    # Regression test: the recorded score is the score of the deployed model,
-    # not of the model it replaced.
-    assert read_score(s.production_dir) == pytest.approx(score(s.production_dir, s.test_data))
-    assert result.new_model_f1 == pytest.approx(read_score(s.production_dir))
-    assert (s.model_dir / "confusionmatrix.png").exists()
-    assert (s.production_dir / "reference_profile.json").exists()
+    assert result.outcome is Outcome.REJECTED, result.gate_reason
+    assert result.challenger_version == 2
+    assert result.new_model_f1 < result.deployed_f1 - s.promotion_tolerance
+    assert registry.version_of(CHAMPION) == 1
+    # Recorded as checked, so the loop does not retrain on it every run
+    assert run_once(s, registry).outcome is Outcome.NO_NEW_DATA
+
+
+def test_drift_promotes_a_challenger_that_passes_the_gate(deployed, registry):
+    s = deployed.model_copy(update={"promotion_tolerance": 1.0})  # any challenger passes
+    simulate_batches(pd.read_csv(REFERENCE_DATA / "train2.csv"), s.source_dir, months=1, shock_month=1)
+
+    result = run_once(s, registry)
+
+    assert result.outcome is Outcome.PROMOTED
+    assert "Balance" in result.drifted_columns
+    champion = registry.load(CHAMPION)
+    assert champion.version == result.challenger_version == 2
+    assert champion.trained_on == {"train1.csv", "batch_2025_01.csv"}
+    # The champion's recorded score is its own (the step 1 bug, still covered)
+    assert champion.metrics["test_f1"] == pytest.approx(score(champion.model, s.test_data), abs=1e-4)

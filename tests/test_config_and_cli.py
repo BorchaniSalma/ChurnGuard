@@ -13,20 +13,20 @@ runner = CliRunner()
 
 def test_settings_come_from_the_toml_file_then_environment(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "churnguard.toml").write_text('model_dir = "from_toml"\nsource_dir = "from_toml"\n')
+    (tmp_path / "churnguard.toml").write_text('reports_dir = "from_toml"\nsource_dir = "from_toml"\n')
     monkeypatch.setenv("CHURNGUARD_SOURCE_DIR", "from_env")
 
     s = Settings()
 
-    assert s.model_dir == Path("from_toml")
+    assert s.reports_dir == Path("from_toml")
     assert s.source_dir == Path("from_env")  # environment wins over the file
-    assert s.production_dir == Path("models/production")  # default
+    assert s.mlflow_dir == Path("mlruns")  # default
 
 
 def test_a_typo_in_the_settings_file_is_an_error(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "churnguard.toml").write_text('modle_dir = "oops"\n')
-    with pytest.raises(ValidationError, match="modle_dir"):
+    (tmp_path / "churnguard.toml").write_text('mlflow_dri = "oops"\n')
+    with pytest.raises(ValidationError, match="mlflow_dri"):
         Settings()
 
 
@@ -39,7 +39,7 @@ def fast_model(monkeypatch):
 @pytest.fixture
 def cli_settings(deployed, monkeypatch):
     """Point the CLI at the test workspace through environment variables."""
-    for field in ["source_dir", "ingested_dir", "test_data", "model_dir", "production_dir"]:
+    for field in ["source_dir", "ingested_dir", "test_data", "mlflow_dir", "reports_dir"]:
         monkeypatch.setenv(f"CHURNGUARD_{field.upper()}", str(getattr(deployed, field)))
     fast_model(monkeypatch)
     get_settings.cache_clear()
@@ -56,14 +56,26 @@ def test_cli_version():
 def test_cli_monitor_without_new_data(cli_settings):
     result = runner.invoke(app, ["monitor"])
     assert result.exit_code == 0, result.output
-    assert "no new data" in result.output
+    assert "no new data (champion: version 1)" in result.output
 
 
 def test_cli_manual_lifecycle(cli_settings):
-    for command in ["ingest", "train", "score", "deploy", "report"]:
-        result = runner.invoke(app, [command])
-        assert result.exit_code == 0, (command, result.output)
-    assert (cli_settings.model_dir / "confusionmatrix.png").exists()
+    def run(*args):
+        result = runner.invoke(app, list(args))
+        assert result.exit_code == 0, (args, result.output)
+        return result.output
+
+    assert "Ingested 1 files" in run("ingest")
+    assert "Registered version 2 as the challenger" in run("train")
+    # Same data and settings as version 1, so the gate lets it through
+    assert "Version 2: promoted: challenger F1" in run("promote")
+    assert "Version 2: already the champion" in runner.invoke(app, ["promote"]).output
+    assert "Saved" in run("report")
+    assert (cli_settings.reports_dir / "confusion_matrix.png").exists()
+
+    table = run("models").splitlines()
+    assert table[1].split()[:3] == ["2", "challenger,", "champion"]
+    assert table[2].split()[0] == "1"
 
     result = runner.invoke(app, ["diagnose", "--no-outdated"])
     assert result.exit_code == 0, result.output
@@ -81,7 +93,7 @@ def test_cli_simulate_and_replay(tmp_path, monkeypatch):
     result = runner.invoke(app, ["replay", "--batches", str(batches), "--workspace", str(workspace)])
     assert result.exit_code == 0, result.output
     assert "2025-02  yes" in result.output
-    assert "retrained" in result.output
+    assert "PSI Balance" in result.output
 
 
 def test_model_settings_from_the_toml_table_and_nested_environment(tmp_path, monkeypatch):
@@ -101,3 +113,17 @@ def test_an_unknown_model_kind_is_an_error(tmp_path, monkeypatch):
     (tmp_path / "churnguard.toml").write_text("[model]\nkind = 'xgboost'\n")
     with pytest.raises(ValidationError, match="kind"):
         Settings()
+
+
+def test_cli_ui_starts_mlflow_on_the_registry_without_telemetry(cli_settings, monkeypatch):
+    import subprocess
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda command, env: calls.append((command, env)))
+
+    result = runner.invoke(app, ["ui", "--port", "5050"])
+
+    assert result.exit_code == 0, result.output
+    [(command, env)] = calls
+    assert command[-4:] == ["--backend-store-uri", f"sqlite:///{cli_settings.mlflow_dir}/mlflow.db", "--port", "5050"]
+    assert env["MLFLOW_DISABLE_TELEMETRY"] == "true"
