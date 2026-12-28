@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Evidently 0.7.23 does not import with pandas 3 (it uses a function
+      # pandas removed): back to pandas 3 once it does. See decision 0019.
+      - dependency-name: pandas
+        versions: [">=3"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

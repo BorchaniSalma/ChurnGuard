@@ -55,4 +55,13 @@ echo "$versions model versions in the registry"
 [ "$versions" -eq 2 ]
 curl -fsS --noproxy '*' http://127.0.0.1:8000/model \
     | python3 -c 'import json, sys; print("champion: version", json.load(sys.stdin)["version"])'
+
+echo "--- The monitoring report of the run"
+curl -fsS --noproxy '*' http://127.0.0.1:8000/monitoring | python3 -c '
+import json, sys
+summary = json.load(sys.stdin)
+flagged = [column for column, test in summary["data_drift"]["evidently"].items() if test["drifted"]]
+print(summary["decision"], "| Evidently flags:", ", ".join(flagged))
+assert "Balance" in flagged'
+ls "$work"/reports/monitoring/*/data_drift.html >/dev/null
 echo "Compose smoke test passed"

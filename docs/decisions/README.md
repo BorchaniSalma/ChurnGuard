@@ -25,3 +25,4 @@ edited after it is merged; a new record replaces it instead.
 | [0016](0016-prefect-orchestration.md) | Orchestrate the loop with Prefect flows instead of cron | 6 |
 | [0017](0017-mlflow-server-and-compose.md) | Run the platform with docker compose, around an MLflow server | 6 |
 | [0018](0018-judge-on-new-customers.md) | Judge challengers on new customers held out from training | 7 |
+| [0019](0019-evidently-reports.md) | Evidently for monitoring reports, PSI for the decision | 8 |

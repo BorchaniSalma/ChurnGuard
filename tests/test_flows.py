@@ -1,5 +1,8 @@
+import asyncio
+
 import pandas as pd
 import pytest
+from prefect.client.schemas.filters import ArtifactCollectionFilter, ArtifactCollectionFilterKey
 from prefect.testing.utilities import prefect_test_harness
 
 from churnguard import diagnostics
@@ -12,8 +15,21 @@ from tests.conftest import REFERENCE_DATA
 @pytest.fixture(scope="module", autouse=True)
 def prefect_server():
     """A temporary Prefect server and database for the flows of this module."""
-    with prefect_test_harness():
+    # 30 seconds by default. On GitHub's runners, while the other test
+    # processes train models, the server took longer and the module failed
+    # (December 2026), so it gets more time.
+    with prefect_test_harness(server_startup_timeout=120):
         yield
+
+
+async def _latest_artifact(key):
+    from prefect.client.orchestration import get_client
+
+    async with get_client() as client:
+        artifacts = await client.read_latest_artifacts(
+            artifact_filter=ArtifactCollectionFilter(key=ArtifactCollectionFilterKey(any_=[key]))
+        )
+    return artifacts[0]
 
 
 def test_monitor_flow_without_new_data(env_settings):
@@ -42,6 +58,10 @@ def test_monitor_flow_runs_the_gate_on_drift(env_settings):
     assert result.outcome is Outcome.REJECTED
     assert result.challenger_version == 2
     assert Registry.local(env_settings.mlflow_dir).version_of(CHAMPION) == 1
+    # The report of the run, also shown in the Prefect UI
+    assert (result.report / "summary.json").exists()
+    artifact = asyncio.run(_latest_artifact("monitoring-report"))
+    assert "rejected" in artifact.data and "| Exited |" in artifact.data
 
 
 def test_diagnostics_flow_saves_the_report_the_api_serves(env_settings):
@@ -59,6 +79,9 @@ def test_prefect_and_mlflow_send_no_usage_data():
 
     assert get_current_settings().server.analytics_enabled is False
     assert os.environ["MLFLOW_DISABLE_TELEMETRY"] == "true"
+    from evidently.telemetry import event_logger
+
+    assert not event_logger.is_enabled()
 
 
 def test_deployments_run_on_the_configured_intervals(env_settings, monkeypatch):

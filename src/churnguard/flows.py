@@ -17,9 +17,10 @@ import logging
 from datetime import timedelta
 
 from prefect import flow, serve, task
+from prefect.artifacts import create_markdown_artifact
 from prefect.cache_policies import NO_CACHE
 
-from churnguard import diagnostics, monitor
+from churnguard import diagnostics, monitor, reports
 from churnguard.config import get_settings
 from churnguard.ingestion import ingest
 from churnguard.registry import CHAMPION, Registry
@@ -46,6 +47,7 @@ find_new_data = task(monitor.find_new_data, name="find new data", **ONCE)
 ingest_data = task(ingest, name="ingest", **ONCE)
 check_drift = task(monitor.check_drift, name="check drift", **ONCE)
 retrain = task(monitor.retrain, name="train a challenger and run the gate", **RETRIED)
+write_reports = task(monitor.report, name="write the monitoring reports", **ONCE)
 
 
 @flow(name="monitor")
@@ -63,6 +65,9 @@ def monitor_flow() -> monitor.MonitorResult:
         result = monitor.summarize(champion, new_files, drift)
     else:
         result = monitor.summarize(champion, new_files, drift, retrain(s, registry, new_files))
+    result = write_reports(s, champion, new_files, result)
+    # Shown with the flow run in the Prefect UI
+    create_markdown_artifact(reports.as_markdown(result.report), key="monitoring-report")
     logger.info("%s", result.outcome.value)
     return result
 

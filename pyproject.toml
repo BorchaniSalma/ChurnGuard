@@ -6,12 +6,13 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
+    "evidently==0.7.23",
     "fastapi==0.165.2",
     "httpx2==2.18.3",
     "matplotlib==3.11.2",
     "mlflow==3.19.0",
     "numpy==2.4.6",
-    "pandas==3.1.2",
+    "pandas==2.3.3",
     "pandera==0.37.1",
     "prefect==3.9.9",
     "pydantic-settings==2.16.4",
@@ -54,6 +55,9 @@ addopts = "-n auto"
 filterwarnings = [
     # Inside MLflow (models/utils.py), not this project: a pandas 4 deprecation
     "ignore:Operation with range is deprecated:Warning:mlflow.models.utils",
+    # Inside Evidently and the web framework it imports (litestar), on import
+    "ignore::DeprecationWarning:evidently.*",
+    "ignore::DeprecationWarning:litestar.*",
 ]
 
 [tool.coverage.run]
