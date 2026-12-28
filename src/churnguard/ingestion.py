@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from churnguard.artifacts import MERGED_DATA, read_ingested_record, write_ingested_record
+from churnguard.artifacts import MERGED_DATA, write_ingested_record
 from churnguard.contract import validate_batch
 from churnguard.preprocessing import clean_dataset
 
@@ -64,14 +64,14 @@ def ingest(source_dir: Path, output_dir: Path) -> list[str]:
     return ingested
 
 
-def find_new_files(source_dir: Path, *records: Path) -> list[str]:
+def find_new_files(source_dir: Path, seen: set[str]) -> list[str]:
     """
-    List the CSV files in source_dir that are in none of the given records.
+    List the CSV files in source_dir whose names are not in seen.
 
     Args:
         source_dir: Folder where new data files arrive.
-        records: File records, such as the deployed model's
-            ingestedfiles.txt and checkedfiles.txt.
+        seen: Names already handled, such as the files the champion was
+            trained on and the files already checked for drift.
 
     Returns:
         Sorted names of the new CSV files.
@@ -79,5 +79,4 @@ def find_new_files(source_dir: Path, *records: Path) -> list[str]:
     source_dir = Path(source_dir)
     if not source_dir.is_dir():
         return []
-    seen = set().union(*(read_ingested_record(record) for record in records))
     return sorted(p.name for p in source_dir.glob("*.csv") if p.name not in seen)
