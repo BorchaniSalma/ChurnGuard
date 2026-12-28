@@ -6,36 +6,48 @@ import json
 import logging
 from pathlib import Path
 
-import requests
+import httpx2
+import pandas as pd
+
+from churnguard.schemas import Customer
 
 logger = logging.getLogger(__name__)
 
 REPORT_FILE = "apireturns.txt"
 
 
-def collect_api_report(base_url: str, test_data: Path, output_dir: Path, timeout: float = 60) -> Path:
+def customers_from_csv(path: Path) -> list[dict]:
+    """The rows of a data file, with only the fields the API expects."""
+    return pd.read_csv(path)[list(Customer.model_fields)].to_dict(orient="records")
+
+
+def collect_api_report(client: httpx2.Client, test_data: Path, output_dir: Path) -> Path:
     """
-    Query /prediction, /scoring, /summarystats and /diagnostics.
+    Query /predict (with the first 1,000 test customers), /model, /summarystats
+    and /diagnostics.
+
+    Args:
+        client: An HTTP client whose base URL is the API, such as
+            httpx2.Client(base_url="http://127.0.0.1:8000").
 
     Raises:
-        requests.RequestException: If the API is not reachable or an endpoint fails.
+        httpx2.HTTPError: If the API is not reachable or an endpoint fails.
 
     Returns:
         Path of the saved report (output_dir/apireturns.txt).
     """
     Path(output_dir).mkdir(parents=True, exist_ok=True)
-    base_url = base_url.rstrip("/")
 
     def call(method: str, endpoint: str, **kwargs):
-        response = requests.request(method, f"{base_url}/{endpoint}", timeout=timeout, **kwargs)
+        response = client.request(method, endpoint, **kwargs)
         response.raise_for_status()
         return response.json()
 
     report = {
-        "prediction": call("POST", "prediction", json={"file_name": str(test_data)}),
-        "scoring": call("GET", "scoring"),
-        "summarystats": call("GET", "summarystats"),
-        "diagnostics": call("GET", "diagnostics"),
+        "predict": call("POST", "/predict", json={"customers": customers_from_csv(test_data)[:1000]}),
+        "model": call("GET", "/model"),
+        "summarystats": call("GET", "/summarystats"),
+        "diagnostics": call("GET", "/diagnostics"),
     }
     path = Path(output_dir) / REPORT_FILE
     path.write_text(json.dumps(report))

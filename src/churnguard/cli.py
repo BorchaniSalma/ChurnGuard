@@ -163,20 +163,31 @@ def diagnose(
 
 
 @app.command()
-def serve(host: str = "127.0.0.1", port: int = 5000) -> None:
-    """Run the API with Flask's development server."""
+def serve(
+    host: Annotated[
+        str, typer.Option(help="Address to listen on; 0.0.0.0 for every interface (in Docker).")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
+) -> None:
+    """Run the API (documentation at /docs)."""
+    import uvicorn
+
     from churnguard.api import create_app
 
-    create_app().run(host=host, port=port)
+    uvicorn.run(create_app(), host=host, port=port)
 
 
 @app.command("api-report")
 def api_report() -> None:
     """Call every endpoint of the running API and save the answers."""
+    import httpx2
+
     from churnguard.api_client import collect_api_report
 
     s = get_settings()
-    typer.echo(f"Saved {collect_api_report(s.api_url, s.test_data, s.reports_dir)}")
+    # /diagnostics times a training run, so allow it more than the default 5 seconds
+    with httpx2.Client(base_url=s.api_url, timeout=120) as client:
+        typer.echo(f"Saved {collect_api_report(client, s.test_data, s.reports_dir)}")
 
 
 @app.command()

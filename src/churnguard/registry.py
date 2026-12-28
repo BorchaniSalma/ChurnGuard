@@ -21,6 +21,7 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
 
 import logging
+import threading
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -217,11 +218,14 @@ class ChampionCache:
     def __init__(self, registry: Registry) -> None:
         self._registry = registry
         self._current: ModelVersion | None = None
+        # The API answers requests in several threads: load a new model once
+        self._lock = threading.Lock()
 
     def get(self) -> ModelVersion:
         version = self._registry.version_of(CHAMPION)
         if version is None:
             raise NoChampionError()
-        if self._current is None or self._current.version != version:
-            self._current = self._registry.load(version)
-        return self._current
+        with self._lock:
+            if self._current is None or self._current.version != version:
+                self._current = self._registry.load(version)
+            return self._current

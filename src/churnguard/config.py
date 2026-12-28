@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     """Promote a challenger unless its test F1 is more than this below the
     champion's (see promotion.py)."""
 
-    api_url: str = "http://127.0.0.1:5000"
+    api_url: str = "http://127.0.0.1:8000"
     """Base URL of the running API, used by `churnguard api-report`."""
 
     @classmethod
