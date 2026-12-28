@@ -1,6 +1,6 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so retrains, re-scores and re-deploys it. Diagnostics (latency, data integrity, dependency staleness) and predictions are served through an API, and a cron job runs the loop.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Diagnostics (latency, data integrity, dependency staleness) and predictions are served through an API, and a cron job runs the loop.
 
 [![CI](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml)
 [![Secret scan](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml)
@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 
-The model predicts customer churn (`Exited`) from bank-customer data with gradient boosting. It finds 269 of the 393 customers who left in the test data, where the original model found 27. The project is mostly about the **lifecycle around the model**: data checks, drift detection, retraining and deployment.
+The model predicts customer churn (`Exited`) from bank-customer data with gradient boosting. It finds 269 of the 393 customers who left in the test data, where the original model found 27. The project is mostly about the **lifecycle around the model**: data checks, drift detection, retraining, a model registry and safe promotion.
 
 > Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
 
@@ -33,11 +33,11 @@ flowchart LR
     check -- no --> stop1([stop])
     check -- yes --> ingest[Ingest<br/>check the data contract,<br/>merge, deduplicate, encode]
     ingest --> drift{Drift on the new files?<br/>F1 drop beyond tolerance<br/>or PSI of a column ≥ 0.1}
-    drift -- no --> stop2([keep deployed model,<br/>mark files as checked])
-    drift -- yes --> train[Retrain<br/>and profile the training data]
-    train --> score[Score<br/>F1 on test data]
-    score --> deploy[Re-deploy<br/>model, score, profile, ingested files]
-    deploy --> report[Report<br/>confusion matrix]
+    drift -- no --> stop2([keep the champion,<br/>mark files as checked])
+    drift -- yes --> train[Train a challenger<br/>register it in MLflow with its<br/>metrics, data profile and lineage]
+    train --> gate{Promotion gate<br/>challenger F1 ≥<br/>champion F1 − 0.03?}
+    gate -- yes --> promote([challenger becomes champion<br/>the API serves it at once])
+    gate -- no --> reject([champion stays,<br/>decision recorded on the version])
 ```
 
 Each step is a module of the `churnguard` package and a sub-command of the `churnguard` command:
@@ -45,27 +45,29 @@ Each step is a module of the `churnguard` package and a sub-command of the `chur
 | Step | Command | Module | Output |
 |---|---|---|---|
 | Ingest | `churnguard ingest` | `ingestion.py`, `contract.py` | `data/ingested/finaldata.csv`, `data/ingested/ingestedfiles.txt` |
-| Train | `churnguard train` | `training.py` | `models/latest/bettertrainedmodel.pkl`, `models/latest/reference_profile.json` |
-| Score | `churnguard score` | `scoring.py` | `models/latest/latestscore.txt` (F1 on `data/test/`) |
-| Deploy | `churnguard deploy` | `deployment.py` | copies the model, score, profile and ingested-file list to `models/production/` |
-| Report | `churnguard report` | `reporting.py` | `models/latest/confusionmatrix.png` (deployed model on test data) |
+| Train | `churnguard train` | `training.py`, `registry.py` | a new model version in the MLflow registry (`mlruns/`), with the `challenger` alias |
+| Promote | `churnguard promote` | `promotion.py` | moves the `champion` alias to the challenger if the promotion gate allows it |
+| List models | `churnguard models` | `registry.py` | every version, its aliases, test F1 and gate decision |
+| Report | `churnguard report` | `reporting.py` | `reports/confusion_matrix.png` (champion on test data) |
 | Diagnose | `churnguard diagnose` | `diagnostics.py` | summary statistics, missing-data %, step timings, outdated packages |
 | Orchestrate | `churnguard monitor` | `monitor.py`, `drift.py` | runs the loop above once |
 | Simulate | `churnguard simulate` | `simulation.py` | monthly batches in `data/simulated/`, with an optional made-up shock |
 | Replay | `churnguard replay` | `simulation.py` | runs the loop month by month in `runs/replay/` and prints the timeline |
 
-The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can be overridden with an environment variable such as `CHURNGUARD_MODEL_DIR` (see [`config.py`](src/churnguard/config.py)).
+The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can be overridden with an environment variable such as `CHURNGUARD_SOURCE_DIR` (see [`config.py`](src/churnguard/config.py)).
 
 ## Features
 
-- **New-data detection:** compares the files in `data/source/` with the files the deployed model was trained on or has already checked.
+- **New-data detection:** compares the files in `data/source/` with the files the champion was trained on (recorded with it in the registry) or has already checked.
 - **Data contract:** every incoming file is checked with Pandera (columns, types, value ranges, known countries, unique customers) before it is used, and a bad file is rejected with one line per broken rule.
 - **Drift detection, two signals:**
   - *performance drift:* the deployed model's F1 on the new files is more than `f1_tolerance` (0.05) below its F1 on the test data;
   - *data drift:* a column of the new files has a Population Stability Index of at least `psi_threshold` (0.1) against the profile of the model's training data. PSI needs no labels, so it can warn before anyone knows which customers left.
 - **Simulation and replay:** simulated monthly batches with a made-up economic shock, and a replay that shows month by month what the loop decides and why.
 - **Model:** gradient boosting (scikit-learn's `HistGradientBoostingClassifier`) with hyperparameters tuned by Optuna, and a decision threshold chosen by cross-validation to maximise F1. `churnguard compare` reproduces the comparison with the other candidates, and `churnguard tune` the search.
-- **Safe re-deployment:** the newly trained model is scored before it is deployed, and deployment checks every file before copying any, so production never ends up with a model and a score that don't match.
+- **Model registry (MLflow):** every trained model is a version of the `churnguard` model, with its hyperparameters, cross-validated and test metrics, confusion matrix, the profile of its training data, the files it was trained on and a hash of the data. Two aliases mark what each version is for: `champion` (in production) and `challenger` (waiting for the gate). Everything stays local (a SQLite file), and MLflow's usage telemetry is turned off.
+- **Promotion gate:** a challenger becomes champion only if its F1 on the test data is no more than `promotion_tolerance` (0.03) below the champion's: two models that differ only by their random seed already differ by up to 0.03. The decision and its numbers are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
+- **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
   - how long the ingestion and training steps take (measured in a temporary folder, so it never replaces the model);
@@ -73,7 +75,7 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
   - outdated dependencies.
 - **Command line:** one `churnguard` command for every step, built with Typer.
 - **Typed settings:** validated with pydantic-settings; a typo in the settings file is an error, not a silent default.
-- **Flask API** for predictions, the deployed score, summary statistics and diagnostics.
+- **Flask API** for predictions, the champion's score and version, summary statistics and diagnostics. It checks the champion alias on each request, so a promoted model is served without a restart.
 - **Scheduling** with cron ([`cronjob.txt`](cronjob.txt)).
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
@@ -83,11 +85,12 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 | Area | Tools |
 |---|---|
 | Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
+| Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
 | API | Flask, gunicorn |
 | Reporting | matplotlib, seaborn |
 | Scheduling | cron |
-| Quality | uv, ruff, pre-commit, pytest + coverage, Codecov, gitleaks, Dependabot, GitHub Actions |
+| Quality | uv, ruff, pre-commit, pytest + coverage (in parallel with pytest-xdist), Codecov, gitleaks, Dependabot, GitHub Actions |
 
 ## Results
 
@@ -126,14 +129,14 @@ LightGBM, tried separately, scored the same as scikit-learn's gradient boosting 
 | 2025-04 | | 0.656 | Tenure 0.020 | kept |
 | 2025-05 | | 0.622 | CreditScore 0.016 | kept |
 | 2025-06 | | 0.667 | Balance 0.029 | kept |
-| 2025-07 | yes | 0.597 | **Balance 0.158** | retrained (PSI Balance) |
-| 2025-08 | yes | 0.630 | Balance 0.194 | retrained (PSI Balance) |
-| 2025-09 | yes | 0.650 | Balance 0.124 | retrained (PSI Balance) |
-| 2025-10 | yes | 0.665 | Balance 0.144 | retrained (PSI Balance) |
-| 2025-11 | yes | 0.687 | Balance 0.130 | retrained (PSI Balance) |
+| 2025-07 | yes | 0.597 | **Balance 0.158** | PSI Balance: v2 promoted (F1 0.633 vs 0.626) |
+| 2025-08 | yes | 0.630 | Balance 0.194 | PSI Balance: v3 promoted (F1 0.633 vs 0.633) |
+| 2025-09 | yes | 0.650 | Balance 0.124 | PSI Balance: v4 promoted (F1 0.631 vs 0.633) |
+| 2025-10 | yes | 0.665 | Balance 0.144 | PSI Balance: v5 promoted (F1 0.630 vs 0.631) |
+| 2025-11 | yes | 0.687 | Balance 0.130 | PSI Balance: v6 promoted (F1 0.633 vs 0.630) |
 | 2025-12 | yes | 0.626 | Balance 0.088 | kept |
 
-PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
+PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. Each challenger scores within the 0.03 tolerance of the champion on the test data, so the gate promotes it; a challenger trained on bad data is rejected (see `tests/test_monitor.py`, where half the labels of a batch are flipped). The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
 
 With the v1 model, the F1 check raised two false alarms in the six months before the shock: its F1 on 600 customers was mostly noise.
 
@@ -157,19 +160,27 @@ Without activating the environment, prefix commands with `uv run` (for example `
 
 No uv? `pip install -r requirements.txt -e . pytest` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
 
-### 2. Train and deploy a first model
+### 2. Train and promote a first model
 
-A model trained on `data/reference/` is already deployed in `models/production/`. To rebuild it, copy the reference data to `data/source/`, where ingestion reads new data:
+Copy the reference data to `data/source/`, where ingestion reads new data:
 
 ```bash
 cp data/reference/*.csv data/source/
 churnguard ingest        # -> data/ingested/finaldata.csv
-churnguard train         # -> models/latest/bettertrainedmodel.pkl and its data profile
-churnguard score         # -> models/latest/latestscore.txt
-churnguard deploy        # -> models/production/
-churnguard report        # -> models/latest/confusionmatrix.png
+churnguard train         # -> version 1 in the registry, as the challenger
+churnguard promote       # -> the gate: with no champion yet, version 1 becomes champion
+churnguard models        # every version, its aliases, test F1 and gate decision
+churnguard report        # -> reports/confusion_matrix.png
 churnguard diagnose      # prints the diagnostics as JSON
 ```
+
+To browse the runs, metrics, charts and versions in MLflow's web interface:
+
+```bash
+churnguard ui            # http://127.0.0.1:5001
+```
+
+It runs `mlflow ui` on `mlruns/mlflow.db` with MLflow's usage telemetry turned off. To run `mlflow` commands yourself, set `MLFLOW_DISABLE_TELEMETRY=true` first.
 
 To see why this model was chosen, or to search hyperparameters again (results go to `reports/`):
 
@@ -182,7 +193,7 @@ churnguard tune          # Optuna search; prints a [model] table for churnguard.
 
 ```bash
 churnguard serve         # http://localhost:5000
-churnguard api-report    # in a second terminal; writes models/latest/apireturns.txt
+churnguard api-report    # in a second terminal; writes reports/apireturns.txt
 ```
 
 In production, run it with gunicorn instead: `gunicorn "churnguard.api:create_app()"`.
@@ -195,7 +206,7 @@ Drop a new CSV file with the same columns into `data/source/`, then run:
 churnguard monitor
 ```
 
-It prints what it decided and the numbers behind it (F1 on the new data, highest PSI).
+It prints what it decided and the numbers behind it (F1 on the new data, highest PSI, and the gate's decision if it trained a challenger).
 
 ### 4b. Watch it react to a simulated shock
 
@@ -205,9 +216,7 @@ churnguard replay        # runs the loop month by month in runs/replay/
 churnguard simulate --scenario none   # the same months without the shock
 ```
 
-The replay works in its own folder and never touches `models/production/`.
-
-It stops if there is no new data, or if the deployed model does not score worse on it. Otherwise it retrains, re-deploys and reports.
+The replay works in its own folder, with its own registry, and never touches `mlruns/`.
 
 ### 5. Schedule it with cron
 
@@ -219,12 +228,12 @@ It stops if there is no new data, or if the deployed model does not score worse 
 
 | Method | Endpoint | Returns |
 |---|---|---|
-| POST | `/prediction` with `{"file_name": "data/test/testdata.csv"}` | Predictions of the deployed model for that file |
-| GET | `/scoring` | F1 score of the deployed model |
+| POST | `/prediction` with `{"file_name": "data/test/testdata.csv"}` | Predictions of the champion for that file |
+| GET | `/scoring` | F1 score of the champion on the test data, and its version |
 | GET | `/summarystats` | Mean, median and standard deviation of each numeric column |
 | GET | `/diagnostics` | Missing-data %, step timings and outdated packages |
 
-`/diagnostics` times ingestion and training by running them in a temporary folder, so it takes a few seconds but changes nothing.
+`/diagnostics` times ingestion and training in a temporary folder, without registering the model, so it takes a few seconds but changes nothing. With no champion yet, every model endpoint answers 503 with the commands to run.
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
@@ -236,21 +245,22 @@ curl localhost:5000/scoring
 
 ```
 .
-├── churnguard.toml          Folder settings
+├── churnguard.toml          Folders, drift and promotion thresholds, model settings
 ├── pyproject.toml, uv.lock  Package, dependencies (uv), pytest, coverage and ruff settings
 ├── src/churnguard/
 │   ├── cli.py               The churnguard command
 │   ├── config.py            Typed settings (churnguard.toml, CHURNGUARD_* variables)
-│   ├── artifacts.py         Names of the files the steps share, and how to read and write them
+│   ├── artifacts.py         Names of the data files the steps share, and file records
 │   ├── preprocessing.py     Shared cleaning, encoding and feature selection
 │   ├── contract.py          The data contract every incoming file is checked against
 │   ├── ingestion.py         Merge new CSV files, find files not seen yet
 │   ├── training.py          Train the model (gradient boosting, tuned threshold)
 │   ├── experiments.py       Model comparison and hyperparameter tuning (Optuna)
-│   ├── scoring.py           F1 score of a model on a dataset
-│   ├── deployment.py        Copy model, score and file list to production
+│   ├── scoring.py           F1 and other metrics of a model on a dataset
+│   ├── registry.py          MLflow registry: register, load, champion and challenger aliases
+│   ├── promotion.py         The promotion gate
 │   ├── drift.py             Training-data profile and Population Stability Index
-│   ├── monitor.py           Monitoring loop (new data -> drift -> re-deploy)
+│   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
 │   ├── simulation.py        Simulated months with a made-up shock, and the replay
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
@@ -264,17 +274,15 @@ curl localhost:5000/scoring
 │   ├── source/              New data arrives here
 │   ├── ingested/            Merged, cleaned data (generated)
 │   └── simulated/           Simulated months (generated)
-├── models/
-│   ├── latest/              Newest trained model, score and report (generated)
-│   └── production/          Deployed model, score, data profile and file records
+├── mlruns/                  MLflow database and artifacts: every model version (generated)
 ├── runs/replay/             Replay workspace (generated)
-├── reports/                 Comparison and tuning results (generated)
+├── reports/                 Confusion matrix, API answers, comparison and tuning results (generated)
 └── tests/                   pytest suite
 ```
 
 ## Roadmap
 
-ChurnGuard is being rebuilt step by step into a production-style ML platform: an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
+ChurnGuard is being rebuilt step by step into a production-style ML platform: FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 

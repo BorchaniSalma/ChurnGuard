@@ -19,8 +19,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 |---|---|---|
 | 1 | **Foundation:** fix the retrain-scoring bug; installable `churnguard` package, typed settings, `churnguard` command, tests | Done ([note](steps/01-foundation.md)) |
 | 2 | **Data and drift:** `data/` and `models/` layout, a data contract (Pandera) on every incoming file, drift detection on the new files only (F1 and PSI), a simulator with a made-up shock and a month-by-month replay | Done ([note](steps/02-data-and-drift.md)) |
-| 3 | **Better model:** candidates compared with cross-validation, gradient boosting tuned with Optuna, a decision threshold chosen for F1; recall on the test data from 0.069 to 0.685 | In review ([note](steps/03-better-model.md)) |
-| 4 | **Model registry:** MLflow tracking and registry with champion and challenger; a promotion gate so a worse model is never deployed | Planned |
+| 3 | **Better model:** candidates compared with cross-validation, gradient boosting tuned with Optuna, a decision threshold chosen for F1; recall on the test data from 0.069 to 0.685 | Done ([note](steps/03-better-model.md)) |
+| 4 | **Model registry:** MLflow tracking and registry with champion and challenger aliases, lineage of every model, a promotion gate so a worse model is never deployed, skops instead of pickle | In review ([note](steps/04-model-registry.md)) |
 | 5 | **Serving:** FastAPI with validated JSON requests, Docker image | Planned |
 | 6 | **Orchestration:** Prefect flows instead of cron, and `docker compose up` for the whole platform | Planned |
 
@@ -46,12 +46,14 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 
 | Limitation | Fixed in |
 |---|---|
-| A retrained model is deployed even if it scores worse than the current one. Replaying a drifted batch deployed a model with F1 0.083 in place of one with 0.119. | Step 4 (promotion gate) |
+| ~~A retrained model is deployed even if it scores worse than the current one. Replaying a drifted batch deployed a model with F1 0.083 in place of one with 0.119.~~ | Done in step 4 (promotion gate) |
 | ~~The drift check compares the deployed model's F1 on all ingested data (which includes its own training data) with its F1 on the test data, and any small dip triggers retraining.~~ | Done in step 2: new files only, a tolerance, and PSI |
 | ~~When new files cause no drift they are not recorded, so every run ingests them again.~~ | Done in step 2 (`checkedfiles.txt`) |
-| ~~The committed model was pickled with scikit-learn 1.4, which gives a version warning.~~ | Done in step 2 (retrained); pickles are replaced in step 4 (MLflow) |
+| ~~The committed model was pickled with scikit-learn 1.4, which gives a version warning.~~ | Done in step 2 (retrained); in step 4, pickles are replaced by skops files in MLflow |
 | ~~The model is weak: it finds 27 of the 393 customers who left (recall 0.069), and its F1 on a month of customers is mostly noise (two false alarms in the replay).~~ | Done in step 3: 269 of 393, no false alarms in the replay |
 | The decision threshold maximises F1, which weighs a missed leaver and a false alarm the same. With the real cost of a retention offer and of a lost customer, it should minimise the cost instead. | When real costs are known (a setting) |
 | `/prediction` reads a CSV file on the server from a path in the request. | Step 5 (JSON records) |
 | Retraining uses all the data ever received, with the same weight; after a lasting change, recent months should count more. | Step 6 (training window) |
-| After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. | Phase 2 (rolling evaluation set) |
+| After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. The promotion gate compares models on this same data, so it cannot yet tell whether a challenger is better on the new population. | Phase 2 (rolling evaluation set) |
+| The registry is a local SQLite file, used by one machine. Several services sharing it need an MLflow server. | Step 6 (docker compose) |
+| A rejected challenger's files are recorded as checked, so the next drift will retrain on them along with newer data. | Kept on purpose: the data is not thrown away, only that model |
