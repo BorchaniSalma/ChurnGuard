@@ -15,3 +15,14 @@ api_url = "http://127.0.0.1:5000"
 f1_tolerance = 0.05
 # or a column of the batch has a Population Stability Index of at least psi_threshold.
 psi_threshold = 0.1
+
+# The model and its hyperparameters (see ModelSettings in src/churnguard/config.py).
+# Chosen with `churnguard tune` (40 trials, 5-fold cross-validated PR-AUC 0.7069
+# against 0.6927 with scikit-learn's defaults). Retraining always uses these values.
+[model]
+kind = "gradient_boosting"
+learning_rate = 0.042
+max_iter = 117
+max_leaf_nodes = 13
+min_samples_leaf = 16
+l2_regularization = 0.0051

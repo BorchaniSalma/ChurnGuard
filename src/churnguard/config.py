@@ -14,8 +14,9 @@ Relative paths are relative to the folder you run from (the repository root).
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -24,11 +25,39 @@ from pydantic_settings import (
 )
 
 
+class ModelSettings(BaseModel):
+    """
+    Which model to train, and its hyperparameters.
+
+    The defaults are scikit-learn's; churnguard.toml holds the values chosen
+    with `churnguard tune`. Retraining always uses these fixed values, so it
+    is fast and repeatable.
+    """
+
+    kind: Literal["gradient_boosting", "logistic_regression"] = "gradient_boosting"
+
+    # Gradient boosting (HistGradientBoostingClassifier)
+    learning_rate: float = Field(0.1, gt=0, le=1)
+    max_iter: int = Field(100, ge=1)
+    max_leaf_nodes: int = Field(31, ge=2)
+    min_samples_leaf: int = Field(20, ge=1)
+    l2_regularization: float = Field(0.0, ge=0)
+
+    # Logistic regression
+    C: float = Field(1.0, gt=0)
+
+    threshold_folds: int = Field(5, ge=2)
+    """Cross-validation folds used to choose the decision threshold."""
+
+    random_state: int = 0
+
+
 class Settings(BaseSettings):
     """Where the pipeline reads and writes its files."""
 
     model_config = SettingsConfigDict(
         env_prefix="CHURNGUARD_",
+        env_nested_delimiter="__",  # CHURNGUARD_MODEL__LEARNING_RATE=0.05
         toml_file="churnguard.toml",
         extra="forbid",  # a typo in churnguard.toml is an error, not a silent default
         protected_namespaces=(),  # allow field names that start with "model_"
@@ -56,6 +85,9 @@ class Settings(BaseSettings):
     psi_threshold: float = Field(0.1, gt=0)
     """Retrain when any column of a new batch has a PSI (see drift.py) of at
     least this against the training data. 0.1 means the population shifted."""
+
+    model: ModelSettings = ModelSettings()
+    """The model and its hyperparameters ([model] in churnguard.toml)."""
 
     api_url: str = "http://127.0.0.1:5000"
     """Base URL of the running API, used by `churnguard api-report`."""

@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 
-The model predicts customer churn (`Exited`) from bank-customer data with a logistic regression. The project is about the **lifecycle around the model**, not the model itself.
+The model predicts customer churn (`Exited`) from bank-customer data with gradient boosting. It finds 269 of the 393 customers who left in the test data, where the original model found 27. The project is mostly about the **lifecycle around the model**: data checks, drift detection, retraining and deployment.
 
 > Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
 
@@ -64,6 +64,7 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
   - *performance drift:* the deployed model's F1 on the new files is more than `f1_tolerance` (0.05) below its F1 on the test data;
   - *data drift:* a column of the new files has a Population Stability Index of at least `psi_threshold` (0.1) against the profile of the model's training data. PSI needs no labels, so it can warn before anyone knows which customers left.
 - **Simulation and replay:** simulated monthly batches with a made-up economic shock, and a replay that shows month by month what the loop decides and why.
+- **Model:** gradient boosting (scikit-learn's `HistGradientBoostingClassifier`) with hyperparameters tuned by Optuna, and a decision threshold chosen by cross-validation to maximise F1. `churnguard compare` reproduces the comparison with the other candidates, and `churnguard tune` the search.
 - **Safe re-deployment:** the newly trained model is scored before it is deployed, and deployment checks every file before copying any, so production never ends up with a model and a score that don't match.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -81,7 +82,7 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 
 | Area | Tools |
 |---|---|
-| Data and model | pandas, scikit-learn (logistic regression) |
+| Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
 | API | Flask, gunicorn |
 | Reporting | matplotlib, seaborn |
@@ -92,13 +93,26 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 
 ### Model
 
-Baseline (v1, the original logistic regression), trained on the 8,000 customers of `data/reference/` and scored on the 2,000 held-out customers of `data/test/`:
+Trained on the 8,000 customers of `data/reference/`, evaluated once on the 2,000 held-out customers of `data/test/`:
 
-| Accuracy | Precision | Recall | F1 |
-|---|---|---|---|
-| 0.801 | 0.450 | 0.069 | 0.119 |
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | Customers who left, found |
+|---|---|---|---|---|---|---|
+| v1: logistic regression on raw codes | 0.801 | 0.450 | 0.069 | 0.119 | 0.663* | 27 of 393 |
+| **Gradient boosting, tuned** | **0.857** | **0.623** | **0.685** | **0.652** | **0.873** | **269 of 393** |
 
-This baseline is weak, and the numbers show why accuracy alone misleads: 19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy. The model finds only 27 of the 393 customers who left. Improving it is step 3 of the [roadmap](docs/ROADMAP.md).
+\* cross-validated on the training data; v1's ROC-AUC was not measured on the test data.
+
+19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy: v1 was below that. The new model raises 163 false alarms among the 1,607 customers who stayed.
+
+How each candidate did with 5-fold cross-validation on the training data (`churnguard compare`):
+
+| Model | ROC-AUC | PR-AUC | F1 | Brier |
+|---|---|---|---|---|
+| v1: logistic regression on raw codes | 0.663 | 0.319 | 0.083 | 0.156 |
+| Logistic regression, one-hot + scaling, tuned threshold | 0.762 | 0.466 | 0.481 | 0.137 |
+| Gradient boosting, default settings, tuned threshold | 0.857 | 0.692 | 0.618 | 0.105 |
+
+LightGBM, tried separately, scored the same as scikit-learn's gradient boosting (ROC-AUC 0.856), so it is not used. Tuning with Optuna (`churnguard tune`, 40 trials) raised the cross-validated PR-AUC from 0.693 to 0.707.
 
 ### Drift detection (simulated data)
 
@@ -106,20 +120,22 @@ This baseline is weak, and the numbers show why accuracy alone misleads: 19.6% o
 
 | Month | Shock | F1 on new data | Highest PSI | Decision |
 |---|---|---|---|---|
-| 2025-01 | | 0.108 | EstimatedSalary 0.015 | kept |
-| 2025-02 | | 0.142 | Age 0.048 | kept |
-| 2025-03 | | 0.029 | CreditScore 0.019 | retrained (F1 drop) |
-| 2025-04 | | 0.160 | Age 0.024 | kept |
-| 2025-05 | | 0.157 | Age 0.017 | kept |
-| 2025-06 | | 0.054 | Balance 0.026 | retrained (F1 drop) |
-| 2025-07 | yes | 0.094 | **Balance 0.162** | retrained (F1 drop; PSI Balance) |
-| 2025-08 | yes | 0.034 | Balance 0.194 | retrained (PSI Balance) |
-| 2025-09 | yes | 0.053 | Balance 0.124 | retrained (PSI Balance) |
-| 2025-10 | yes | 0.034 | Balance 0.144 | retrained (PSI Balance) |
-| 2025-11 | yes | 0.127 | Balance 0.130 | retrained (PSI Balance) |
-| 2025-12 | yes | 0.058 | Balance 0.088 | kept |
+| 2025-01 | | 0.656 | EstimatedSalary 0.015 | kept |
+| 2025-02 | | 0.608 | Age 0.048 | kept |
+| 2025-03 | | 0.623 | CreditScore 0.019 | kept |
+| 2025-04 | | 0.656 | Tenure 0.020 | kept |
+| 2025-05 | | 0.622 | CreditScore 0.016 | kept |
+| 2025-06 | | 0.667 | Balance 0.029 | kept |
+| 2025-07 | yes | 0.597 | **Balance 0.158** | retrained (PSI Balance) |
+| 2025-08 | yes | 0.630 | Balance 0.194 | retrained (PSI Balance) |
+| 2025-09 | yes | 0.650 | Balance 0.124 | retrained (PSI Balance) |
+| 2025-10 | yes | 0.665 | Balance 0.144 | retrained (PSI Balance) |
+| 2025-11 | yes | 0.687 | Balance 0.130 | retrained (PSI Balance) |
+| 2025-12 | yes | 0.626 | Balance 0.088 | kept |
 
-PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The F1 signal raises two false alarms before the shock: with this weak model, F1 on 600 customers is mostly noise.
+PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
+
+With the v1 model, the F1 check raised two false alarms in the six months before the shock: its F1 on 600 customers was mostly noise.
 
 ## How to run
 
@@ -153,6 +169,13 @@ churnguard score         # -> models/latest/latestscore.txt
 churnguard deploy        # -> models/production/
 churnguard report        # -> models/latest/confusionmatrix.png
 churnguard diagnose      # prints the diagnostics as JSON
+```
+
+To see why this model was chosen, or to search hyperparameters again (results go to `reports/`):
+
+```bash
+churnguard compare       # cross-validated metrics of each candidate model
+churnguard tune          # Optuna search; prints a [model] table for churnguard.toml
 ```
 
 ### 3. Start the API
@@ -222,7 +245,8 @@ curl localhost:5000/scoring
 │   ├── preprocessing.py     Shared cleaning, encoding and feature selection
 │   ├── contract.py          The data contract every incoming file is checked against
 │   ├── ingestion.py         Merge new CSV files, find files not seen yet
-│   ├── training.py          Train the logistic regression
+│   ├── training.py          Train the model (gradient boosting, tuned threshold)
+│   ├── experiments.py       Model comparison and hyperparameter tuning (Optuna)
 │   ├── scoring.py           F1 score of a model on a dataset
 │   ├── deployment.py        Copy model, score and file list to production
 │   ├── drift.py             Training-data profile and Population Stability Index
@@ -244,12 +268,13 @@ curl localhost:5000/scoring
 │   ├── latest/              Newest trained model, score and report (generated)
 │   └── production/          Deployed model, score, data profile and file records
 ├── runs/replay/             Replay workspace (generated)
+├── reports/                 Comparison and tuning results (generated)
 └── tests/                   pytest suite
 ```
 
 ## Roadmap
 
-ChurnGuard is being rebuilt step by step into a production-style ML platform: a stronger model, an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
+ChurnGuard is being rebuilt step by step into a production-style ML platform: an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 

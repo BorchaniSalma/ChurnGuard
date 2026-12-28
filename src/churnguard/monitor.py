@@ -104,7 +104,7 @@ def run_once(settings: Settings) -> MonitorResult:
         return MonitorResult(Outcome.NO_DRIFT, **details)
 
     logger.info("Drift detected (performance drop: %s, drifted columns: %s): retraining", performance_drop, drifted)
-    train(s.ingested_dir / MERGED_DATA, s.model_dir)
+    train(s.ingested_dir / MERGED_DATA, s.model_dir, s.model)
     # Score the model that was just trained, not the deployed one, and keep
     # its score next to it so that deployment copies the matching score.
     new_model_f1 = score(s.model_dir, s.test_data, score_dir=s.model_dir)

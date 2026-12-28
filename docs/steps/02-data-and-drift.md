@@ -1,6 +1,6 @@
 # Step 2: Data and drift
 
-**Branch:** `feat/data-contract-simulator` (built on step 1)
+**Branch:** `feat/data-contract-simulator` (merged)
 
 ## What changed
 

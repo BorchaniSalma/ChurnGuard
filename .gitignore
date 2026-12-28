@@ -26,6 +26,7 @@ data/ingested/
 data/simulated/
 models/latest/
 runs/
+reports/
 
 # Experiment tracking
 mlruns/

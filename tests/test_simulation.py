@@ -5,7 +5,7 @@ import pytest
 
 from churnguard.contract import validate_batch
 from churnguard.simulation import REPLAY_MARKER, Scenario, replay, simulate_batches
-from tests.conftest import REFERENCE_DATA, TEST_DATA
+from tests.conftest import FAST_MODEL, REFERENCE_DATA, TEST_DATA
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +64,7 @@ def test_replay_detects_the_shock_with_psi(tmp_path, pool):
         test_data=TEST_DATA,
         f1_tolerance=0.05,
         psi_threshold=0.1,
+        model_settings=FAST_MODEL,
     )
 
     assert len(timeline) == 3

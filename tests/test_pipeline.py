@@ -6,6 +6,7 @@ from churnguard.deployment import deploy
 from churnguard.ingestion import find_new_files, ingest
 from churnguard.scoring import score
 from churnguard.training import train
+from tests.conftest import FAST_MODEL
 
 
 def test_ingestion_merges_files_and_records_them(tmp_path, sample_csv):
@@ -37,7 +38,7 @@ def test_train_then_score(tmp_path, sample_csv):
     source.mkdir()
     sample_csv.rename(source / "sample.csv")
     ingest(source, tmp_path)
-    model_file = train(tmp_path / "finaldata.csv", tmp_path)
+    model_file = train(tmp_path / "finaldata.csv", tmp_path, FAST_MODEL)
     assert model_file.exists()
 
     # Scoring cleans raw data itself
@@ -49,7 +50,7 @@ def test_train_then_score(tmp_path, sample_csv):
 def test_deploy_copies_nothing_if_a_file_is_missing(workspace):
     s = workspace
     ingest(s.source_dir, s.ingested_dir)
-    train(s.ingested_dir / "finaldata.csv", s.model_dir)
+    train(s.ingested_dir / "finaldata.csv", s.model_dir, s.model)
     # Not scored: latestscore.txt is missing
     with pytest.raises(FileNotFoundError, match="latestscore.txt"):
         deploy(s.model_dir, s.ingested_dir, s.production_dir)

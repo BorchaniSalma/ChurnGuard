@@ -57,7 +57,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         return jsonify(
             {
                 "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-                "execution_time": diagnostics.execution_time(s.source_dir),
+                "execution_time": diagnostics.execution_time(s.source_dir, s.model),
                 "outdated_packages": diagnostics.outdated_packages(),
             }
         )

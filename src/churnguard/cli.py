@@ -57,16 +57,18 @@ def train() -> None:
     from churnguard.training import train as run
 
     s = get_settings()
-    typer.echo(f"Model saved to {run(s.ingested_dir / MERGED_DATA, s.model_dir)}")
+    typer.echo(f"Model saved to {run(s.ingested_dir / MERGED_DATA, s.model_dir, s.model)}")
 
 
 @app.command()
 def score() -> None:
     """Score the newly trained model on the test data and save its F1."""
+    from churnguard.scoring import evaluate
     from churnguard.scoring import score as run
 
     s = get_settings()
     typer.echo(f"F1 = {run(s.model_dir, s.test_data, score_dir=s.model_dir):.4f}")
+    typer.echo(f"All metrics: {evaluate(s.model_dir, s.test_data)}")
 
 
 @app.command()
@@ -118,7 +120,7 @@ def diagnose(
     result = {
         "summary_statistics": diagnostics.summary_statistics(s.ingested_dir / MERGED_DATA),
         "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-        "execution_time": diagnostics.execution_time(s.source_dir),
+        "execution_time": diagnostics.execution_time(s.source_dir, s.model),
         "outdated_packages": diagnostics.outdated_packages() if outdated else "skipped",
     }
     typer.echo(json.dumps(result, indent=2))
@@ -188,6 +190,7 @@ def replay(
         test_data=s.test_data,
         f1_tolerance=s.f1_tolerance,
         psi_threshold=s.psi_threshold,
+        model_settings=s.model,
     )
     typer.echo(f"\n{'month':<8} {'shock':<6} {'F1 new data':>11} {'top PSI':>18}  decision")
     for row in timeline.itertuples():
@@ -196,3 +199,56 @@ def replay(
         shock = "yes" if row.shocked else ""
         typer.echo(f"{row.month:<8} {shock:<6} {row.batch_f1:>11.3f} {psi:>18}  {decision}")
     typer.echo(f"\nSaved to {workspace / REPLAY_FILE}")
+
+
+def _reference_data(reference: list[Path]):
+    import pandas as pd
+
+    from churnguard.preprocessing import clean_dataset
+
+    return clean_dataset([pd.read_csv(path) for path in reference])
+
+
+REFERENCE_FILES = [Path("data/reference/train1.csv"), Path("data/reference/train2.csv")]
+
+
+@app.command()
+def compare(
+    folds: Annotated[int, typer.Option(min=2, help="Cross-validation folds.")] = 5,
+    reference: Annotated[list[Path], typer.Option(help="Training data to compare on.")] = REFERENCE_FILES,
+    output: Annotated[Path, typer.Option(help="Where to save the table (CSV).")] = Path("reports/model_comparison.csv"),
+) -> None:
+    """Compare the candidate models with cross-validation on the training data."""
+    from churnguard.experiments import compare_models
+
+    table = compare_models(_reference_data(reference), get_settings().model, folds)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(output)
+    typer.echo(table.to_string())
+    typer.echo(f"\nSaved to {output}")
+
+
+@app.command()
+def tune(
+    trials: Annotated[int, typer.Option(min=1, help="Number of Optuna trials.")] = 40,
+    folds: Annotated[int, typer.Option(min=2, help="Cross-validation folds.")] = 5,
+    seed: Annotated[int, typer.Option(help="Random seed of the search.")] = 0,
+    reference: Annotated[list[Path], typer.Option(help="Training data to tune on.")] = REFERENCE_FILES,
+    output: Annotated[Path, typer.Option(help="Where to save the result (JSON).")] = Path("reports/tuning.json"),
+) -> None:
+    """Search gradient-boosting hyperparameters with Optuna (cross-validated PR-AUC)."""
+    try:
+        from churnguard.experiments import as_toml
+        from churnguard.experiments import tune as run
+    except ImportError as e:  # pragma: no cover
+        raise typer.BadParameter("Optuna is missing: run `uv sync` (it is in the experiments group)") from e
+
+    result = run(_reference_data(reference), trials=trials, folds=folds, seed=seed)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, indent=2))
+    gain = result["best_pr_auc"] - result["default_pr_auc"]
+    typer.echo(f"PR-AUC: {result['default_pr_auc']:.4f} with defaults, {result['best_pr_auc']:.4f} tuned ({gain:+.4f})")
+    typer.echo(
+        f"\nTo use these values, review them and put this in churnguard.toml:\n\n{as_toml(result['best_params'])}"
+    )
+    typer.echo(f"\nSaved to {output}")

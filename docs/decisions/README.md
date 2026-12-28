@@ -14,3 +14,6 @@ edited after it is merged; a new record replaces it instead.
 | [0005](0005-data-contract.md) | Check every incoming file against a data contract (Pandera) | 2 |
 | [0006](0006-two-drift-signals.md) | Detect drift with two signals: F1 on the new files and PSI on the inputs | 2 |
 | [0007](0007-simulated-months.md) | Demonstrate drift with clearly labelled simulated months, replayed in a separate workspace | 2 |
+| [0008](0008-gradient-boosting.md) | Gradient boosting from scikit-learn, not LightGBM | 3 |
+| [0009](0009-threshold-for-f1.md) | Choose the decision threshold by cross-validation to maximise F1 | 3 |
+| [0010](0010-tuning-is-an-experiment.md) | Tuning is a reviewed experiment, not part of retraining | 3 |

@@ -1,49 +1,89 @@
 """
 Training: fit the churn model on the ingested data.
+
+The model is a scikit-learn estimator wrapped in TunedThresholdClassifierCV:
+cross-validation chooses the probability above which a customer is predicted
+to leave, maximising F1, instead of the default 0.5.
 """
 
 import logging
 from pathlib import Path
 
 import pandas as pd
+from sklearn.base import ClassifierMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold, TunedThresholdClassifierCV
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from churnguard.artifacts import save_model, save_profile
+from churnguard.config import ModelSettings
 from churnguard.drift import build_profile, monitored_columns
 from churnguard.preprocessing import split_features_target
-from churnguard.scoring import classification_metrics
 
 logger = logging.getLogger(__name__)
 
-
-def build_model() -> LogisticRegression:
-    """The model to train. Same settings as the original project."""
-    return LogisticRegression(C=1.0, max_iter=100, random_state=0, solver="liblinear")
+CATEGORICAL_FEATURES = ["Geography", "Gender"]
 
 
-def train(data_file: Path, model_dir: Path) -> Path:
+def build_estimator(m: ModelSettings) -> ClassifierMixin:
+    """The classifier itself, before threshold tuning."""
+    if m.kind == "gradient_boosting":
+        return HistGradientBoostingClassifier(
+            learning_rate=m.learning_rate,
+            max_iter=m.max_iter,
+            max_leaf_nodes=m.max_leaf_nodes,
+            min_samples_leaf=m.min_samples_leaf,
+            l2_regularization=m.l2_regularization,
+            categorical_features=CATEGORICAL_FEATURES,  # handled natively, no one-hot needed
+            random_state=m.random_state,
+        )
+    # A linear model needs one-hot categories and features on the same scale
+    preprocess = ColumnTransformer(
+        [("categories", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL_FEATURES)],
+        remainder=StandardScaler(),
+    )
+    return make_pipeline(preprocess, LogisticRegression(C=m.C, max_iter=1000))
+
+
+def build_model(m: ModelSettings | None = None) -> TunedThresholdClassifierCV:
+    """The estimator with a decision threshold chosen by cross-validation to maximise F1."""
+    m = m or ModelSettings()
+    return TunedThresholdClassifierCV(
+        build_estimator(m),
+        scoring="f1",
+        cv=StratifiedKFold(m.threshold_folds, shuffle=True, random_state=m.random_state),
+    )
+
+
+def train(data_file: Path, model_dir: Path, model_settings: ModelSettings | None = None) -> Path:
     """
-    Train the model on data_file and save it in model_dir, with the profile
-    of its training data (used to detect data drift, see drift.py).
+    Train the model on all of data_file and save it in model_dir, with the
+    profile of its training data (used to detect data drift, see drift.py).
 
-    20% of the data is held out to log validation metrics; the model is
+    The cross-validated F1 at the chosen threshold is logged; the model is
     scored on the separate test data by scoring.score.
 
     Args:
         data_file: Cleaned training data (finaldata.csv).
         model_dir: Folder where the model is saved.
+        model_settings: Model and hyperparameters; scikit-learn defaults if omitted.
 
     Returns:
         Path of the saved model.
     """
     data = pd.read_csv(data_file)
     X, y = split_features_target(data)
-    X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=0)
 
-    model = build_model().fit(X_train, y_train)
-    logger.info("Training metrics: %s", classification_metrics(y_train, model.predict(X_train)))
-    logger.info("Validation metrics: %s", classification_metrics(y_val, model.predict(X_val)))
+    model = build_model(model_settings).fit(X, y)
+    logger.info(
+        "Trained on %d customers; threshold %.2f, cross-validated F1 %.4f",
+        len(X),
+        model.best_threshold_,
+        model.best_score_,
+    )
 
     path = save_model(model, model_dir)
     save_profile(build_profile(monitored_columns(data)), model_dir)
