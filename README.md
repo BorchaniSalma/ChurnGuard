@@ -1,10 +1,10 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Diagnostics (latency, data integrity, dependency staleness) and predictions are served through an API, and a cron job runs the loop.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, packaged as a Docker image; a cron job runs the loop.
 
-[![CI](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml)
-[![Secret scan](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml)
-[![codecov](https://codecov.io/gh/BorchaniSalma/Risk-Assessment-System/branch/master/graph/badge.svg)](https://codecov.io/gh/BorchaniSalma/Risk-Assessment-System)
+[![CI](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml)
+[![Secret scan](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml)
+[![codecov](https://codecov.io/gh/BorchaniSalma/ChurnGuard/branch/master/graph/badge.svg)](https://codecov.io/gh/BorchaniSalma/ChurnGuard)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -75,7 +75,8 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
   - outdated dependencies.
 - **Command line:** one `churnguard` command for every step, built with Typer.
 - **Typed settings:** validated with pydantic-settings; a typo in the settings file is an error, not a silent default.
-- **Flask API** for predictions, the champion's score and version, summary statistics and diagnostics. It checks the champion alias on each request, so a promoted model is served without a restart.
+- **FastAPI service:** customers are sent as JSON and checked against the same ranges and categories as the data contract, with an error naming each bad field. It answers with each customer's churn probability and decision, and the model version that answered. It checks the champion alias on each request, so a promoted model is served without a restart. Interactive documentation at `/docs`; `/health` and `/ready` for container orchestrators.
+- **Docker image:** one image runs every command (serving by default), built in two stages from `uv.lock`, without build tools, as a non-root user, with a health check. CI builds it and trains, promotes and serves a model in containers on every pull request.
 - **Scheduling** with cron ([`cronjob.txt`](cronjob.txt)).
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
@@ -87,7 +88,8 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 | Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
-| API | Flask, gunicorn |
+| API | FastAPI, pydantic, uvicorn |
+| Packaging | Docker (multi-stage, non-root, health check) |
 | Reporting | matplotlib, seaborn |
 | Scheduling | cron |
 | Quality | uv, ruff, pre-commit, pytest + coverage (in parallel with pytest-xdist), Codecov, gitleaks, Dependabot, GitHub Actions |
@@ -142,13 +144,13 @@ With the v1 model, the F1 check raised two false alarms in the six months before
 
 ## How to run
 
-**Requirements:** Python 3.12 and a Unix-like system for cron (Linux, macOS or WSL).
+**Requirements:** Python 3.12 and a Unix-like system for cron (Linux, macOS or WSL), or only Docker (see [Run with Docker](#run-with-docker)).
 
 ### 1. Install
 
 ```bash
-git clone https://github.com/BorchaniSalma/Risk-Assessment-System.git
-cd Risk-Assessment-System
+git clone https://github.com/BorchaniSalma/ChurnGuard.git
+cd ChurnGuard
 uv sync                          # creates .venv from uv.lock (installs Python 3.12 if needed)
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pre-commit install               # ruff, uv-lock and gitleaks before each commit
@@ -158,7 +160,7 @@ churnguard --help                # lists every command
 
 Without activating the environment, prefix commands with `uv run` (for example `uv run churnguard --help`).
 
-No uv? `pip install -r requirements.txt -e . pytest` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
+No uv? `pip install -r requirements.txt -e . pytest pytest-xdist` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
 
 ### 2. Train and promote a first model
 
@@ -192,11 +194,9 @@ churnguard tune          # Optuna search; prints a [model] table for churnguard.
 ### 3. Start the API
 
 ```bash
-churnguard serve         # http://localhost:5000
+churnguard serve         # http://127.0.0.1:8000, documentation at /docs
 churnguard api-report    # in a second terminal; writes reports/apireturns.txt
 ```
-
-In production, run it with gunicorn instead: `gunicorn "churnguard.api:create_app()"`.
 
 ### 4. Run the monitoring loop
 
@@ -220,25 +220,49 @@ The replay works in its own folder, with its own registry, and never touches `ml
 
 ### 5. Schedule it with cron
 
-1. In [`cronjob.txt`](cronjob.txt), replace `/path/to/Risk-Assessment-System` with the absolute path of your clone.
+1. In [`cronjob.txt`](cronjob.txt), replace `/path/to/ChurnGuard` with the absolute path of your clone.
 2. Run `crontab -e` and paste the line.
 3. The loop then runs every 10 minutes and appends its output to `monitor.log`.
 
+### Run with Docker
+
+One image runs every `churnguard` command; without a command, it serves the API. The data and the registry stay on your machine and are mounted into the container:
+
+```bash
+docker build -t churnguard .
+mkdir -p mlruns && cp data/reference/*.csv data/source/
+run="docker run --rm --user $(id -u):$(id -g) -v $PWD/data:/app/data -v $PWD/mlruns:/app/mlruns churnguard"
+$run ingest && $run train && $run promote
+docker run -d --name churnguard -p 8000:8000 --user $(id -u):$(id -g) \
+    -v $PWD/data:/app/data -v $PWD/mlruns:/app/mlruns churnguard
+```
+
+`--user` lets the container write to your folders. Use the image for every command on a registry, or none: MLflow stores absolute paths, so a registry written outside the container (in `/home/you/...`) cannot be read inside it (in `/app/...`). Step 6 replaces the file registry with an MLflow server, which removes this limit. [`scripts/docker-smoke-test.sh`](scripts/docker-smoke-test.sh) runs all of this in a temporary folder and is what CI runs.
+
 ## API
+
+Interactive documentation, generated from the code, at http://127.0.0.1:8000/docs.
 
 | Method | Endpoint | Returns |
 |---|---|---|
-| POST | `/prediction` with `{"file_name": "data/test/testdata.csv"}` | Predictions of the champion for that file |
-| GET | `/scoring` | F1 score of the champion on the test data, and its version |
-| GET | `/summarystats` | Mean, median and standard deviation of each numeric column |
+| POST | `/predict` with `{"customers": [...]}` (1 to 1,000) | Each customer's churn probability and decision, the threshold and the model version |
+| GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
+| GET | `/health` | 200 while the process is up |
+| GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
+| GET | `/summarystats` | Mean, median and standard deviation of each feature of the ingested data |
 | GET | `/diagnostics` | Missing-data %, step timings and outdated packages |
 
-`/diagnostics` times ingestion and training in a temporary folder, without registering the model, so it takes a few seconds but changes nothing. With no champion yet, every model endpoint answers 503 with the commands to run.
+A customer has the ten model features, with the column names of the data files. Each is checked against the data contract's ranges and categories, and a misspelt or extra field is an error: the answer is a 422 naming every bad field. With no champion yet, the model endpoints answer 503 with the commands to run. `/diagnostics` times ingestion and training without registering a model, so it takes a few seconds but changes nothing.
 
 ```bash
-curl -X POST -H "Content-Type: application/json" \
-     -d '{"file_name": "data/test/testdata.csv"}' localhost:5000/prediction
-curl localhost:5000/scoring
+curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
+  "customers": [{"CreditScore": 619, "Geography": "Germany", "Gender": "Female", "Age": 58,
+                 "Tenure": 2, "Balance": 120000, "NumOfProducts": 3, "HasCrCard": 1,
+                 "IsActiveMember": 0, "EstimatedSalary": 101348.88}]}'
+```
+
+```json
+{"model_version": 1, "threshold": 0.3012, "predictions": [{"churn_probability": 0.96, "will_churn": true}]}
 ```
 
 ## Project structure
@@ -264,10 +288,13 @@ curl localhost:5000/scoring
 │   ├── simulation.py        Simulated months with a made-up shock, and the replay
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
-│   ├── api.py               Flask API
+│   ├── api.py               FastAPI service
+│   ├── schemas.py           API requests and answers (pydantic), from the data contract
 │   └── api_client.py        Calls every endpoint and saves the responses
 ├── docs/                    Roadmap, design decisions and step notes
 ├── cronjob.txt              Cron schedule
+├── Dockerfile               The image: every command, serving by default
+├── scripts/                 docker-smoke-test.sh: train, promote and serve in containers
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
 │   ├── test/                Held-out test data for scoring
@@ -282,7 +309,7 @@ curl localhost:5000/scoring
 
 ## Roadmap
 
-ChurnGuard is being rebuilt step by step into a production-style ML platform: FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
+ChurnGuard is being rebuilt step by step into a production-style ML platform: Prefect orchestration with docker compose and an MLflow server, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 
