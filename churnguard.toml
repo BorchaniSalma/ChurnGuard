@@ -17,10 +17,17 @@ f1_tolerance = 0.05
 psi_threshold = 0.1
 
 # Promotion gate (see src/churnguard/promotion.py): a retrained model replaces
-# the champion unless its test F1 is more than this below the champion's.
-# 0.03 is two standard deviations of the F1 difference between two models that
-# differ only by their random seed (docs/decisions/0012-promotion-gate.md).
+# the champion unless its F1 on the test data is more than promotion_tolerance
+# below the champion's, or its F1 on the new customers held out from its
+# training more than new_customers_tolerance below. Each is two standard
+# deviations of the F1 difference between two equally good models on that data
+# (2000 and 300 customers; docs/decisions/0012-promotion-gate.md and 0018).
 promotion_tolerance = 0.03
+new_customers_tolerance = 0.045
+# When the loop retrains, this share of the new customers is held out from
+# training to judge the challenger, if that makes at least holdout_min_rows.
+holdout_fraction = 0.5
+holdout_min_rows = 200
 
 # The model and its hyperparameters (see ModelSettings in src/churnguard/config.py).
 # Chosen with `churnguard tune` (40 trials, 5-fold cross-validated PR-AUC 0.7069

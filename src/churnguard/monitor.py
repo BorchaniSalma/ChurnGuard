@@ -1,5 +1,5 @@
 """
-The monitoring loop, meant to run on a schedule (see cronjob.txt):
+The monitoring loop, run on a schedule by flows.py or once by `churnguard monitor`:
 
 1. Look for CSV files in the source folder that the champion was not trained
    on and that have not been checked yet. Stop if there are none.
@@ -10,8 +10,10 @@ The monitoring loop, meant to run on a schedule (see cronjob.txt):
    - data drift: a column's PSI against its training data reaches
      psi_threshold (see drift.py).
    If neither, record the files as checked and stop.
-4. Otherwise train a challenger and put it through the promotion gate
-   (see promotion.py): it becomes champion only if it is not worse.
+4. Otherwise hold out part of the new customers (see holdout.py), train a
+   challenger on the rest of the data and put it through the promotion gate
+   (see promotion.py): it becomes champion only if it is not worse, on the
+   test data and on the held-out new customers.
 """
 
 import logging
@@ -23,9 +25,10 @@ import pandas as pd
 from churnguard.artifacts import CHECKED_RECORD, add_to_record, read_record
 from churnguard.config import Settings
 from churnguard.drift import data_drift, monitored_columns
+from churnguard.holdout import split_recent
 from churnguard.ingestion import find_new_files, ingest
 from churnguard.preprocessing import clean_dataset
-from churnguard.promotion import GateDecision, evaluate_and_promote
+from churnguard.promotion import NEW_CUSTOMERS, TEST_DATA, GateDecision, evaluate_and_promote
 from churnguard.registry import CHAMPION, ModelVersion, Registry
 from churnguard.scoring import score
 from churnguard.training import train_candidate
@@ -60,6 +63,8 @@ class MonitorResult:
     challenger_version: int | None = None
     new_model_f1: float | None = None
     """F1 of the challenger on the test data."""
+    new_customers_f1: tuple[float, float] | None = None
+    """F1 of the challenger and of the champion on the held-out new customers."""
     gate_reason: str | None = None
 
 
@@ -122,13 +127,23 @@ def check_drift(settings: Settings, champion: ModelVersion, new_files: list[str]
 
 def retrain(settings: Settings, registry: Registry, new_files: list[str]) -> tuple[int, GateDecision]:
     """
-    Train a challenger on all ingested data and put it through the promotion
-    gate. If the gate rejects it, the new files are recorded as checked: the
-    data is kept, but the loop does not retrain on it every run.
+    Hold out part of the new customers, train a challenger on the rest of the
+    ingested data and put it through the promotion gate. If the gate rejects
+    it, the new files are recorded as checked: the data is kept, but the loop
+    does not retrain on it every run.
     """
     s = settings
-    version = train_candidate(s, registry)
-    decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance)
+    new_data = clean_dataset([pd.read_csv(s.source_dir / name) for name in new_files])
+    held_out = split_recent(new_data, s.holdout_fraction, s.holdout_min_rows, seed=s.model.random_state)
+    version = train_candidate(s, registry, held_out)
+    decision = evaluate_and_promote(
+        registry,
+        version,
+        s.test_data,
+        s.promotion_tolerance,
+        new_customers=held_out,
+        new_customers_tolerance=s.new_customers_tolerance,
+    )
     if not decision.promote:
         add_to_record(new_files, s.ingested_dir / CHECKED_RECORD)
     return version, decision
@@ -158,7 +173,12 @@ def summarize(
     return MonitorResult(
         Outcome.PROMOTED if decision.promote else Outcome.REJECTED,
         challenger_version=version,
-        new_model_f1=decision.challenger_f1,
+        new_model_f1=decision.f1(TEST_DATA),
+        new_customers_f1=(
+            (decision.f1(NEW_CUSTOMERS), decision.f1(NEW_CUSTOMERS, "champion"))
+            if decision.f1(NEW_CUSTOMERS) is not None
+            else None
+        ),
         gate_reason=decision.reason,
         **details,
     )

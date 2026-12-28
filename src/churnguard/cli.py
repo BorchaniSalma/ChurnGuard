@@ -266,11 +266,7 @@ def replay(
         batches,
         workspace,
         reference_file=reference,
-        test_data=s.test_data,
-        f1_tolerance=s.f1_tolerance,
-        psi_threshold=s.psi_threshold,
-        promotion_tolerance=s.promotion_tolerance,
-        model_settings=s.model,
+        settings=s,
     )
     typer.echo(f"\n{'month':<8} {'shock':<6} {'F1 new data':>11} {'top PSI':>18}  decision")
     for row in timeline.itertuples():

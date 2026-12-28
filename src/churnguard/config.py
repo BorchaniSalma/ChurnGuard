@@ -95,8 +95,20 @@ class Settings(BaseSettings):
     """The model and its hyperparameters ([model] in churnguard.toml)."""
 
     promotion_tolerance: float = Field(0.03, ge=0, le=1)
-    """Promote a challenger unless its test F1 is more than this below the
-    champion's (see promotion.py)."""
+    """Promote a challenger unless its F1 on the test data is more than this
+    below the champion's (see promotion.py)."""
+
+    new_customers_tolerance: float = Field(0.045, ge=0, le=1)
+    """Nor more than this below on the new customers held out from its
+    training: F1 on a few hundred customers is noisier."""
+
+    holdout_fraction: float = Field(0.5, gt=0, lt=1)
+    """When the loop retrains, the share of the new customers held out from
+    training to judge the challenger (see holdout.py)."""
+
+    holdout_min_rows: int = Field(200, ge=1)
+    """Hold out new customers only if there would be at least this many;
+    otherwise the gate uses the test data alone."""
 
     monitor_every_minutes: int = Field(10, ge=1)
     """How often the monitoring flow runs, with `churnguard schedule`."""
