@@ -6,7 +6,6 @@ cross-validation chooses the probability above which a customer is predicted
 to leave, maximising F1, instead of the default 0.5.
 """
 
-import hashlib
 import logging
 
 import pandas as pd
@@ -21,6 +20,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from churnguard.artifacts import INGESTED_RECORD, MERGED_DATA, read_record
 from churnguard.config import ModelSettings, Settings
 from churnguard.drift import build_profile, monitored_columns
+from churnguard.holdout import fingerprint, without
 from churnguard.preprocessing import split_features_target
 from churnguard.registry import Registry
 from churnguard.reporting import confusion_matrix_figure
@@ -74,7 +74,7 @@ def train(data: pd.DataFrame, model_settings: ModelSettings | None = None) -> Tu
     return model
 
 
-def train_candidate(settings: Settings, registry: Registry) -> int:
+def train_candidate(settings: Settings, registry: Registry, held_out: pd.DataFrame | None = None) -> int:
     """
     Train on the ingested data, score on the test data, and register the
     result as the challenger, with everything needed to judge and trace it:
@@ -82,28 +82,35 @@ def train_candidate(settings: Settings, registry: Registry) -> int:
     profile (for drift), the source files, a hash of the data, and the
     confusion matrix.
 
+    Rows in held_out (new customers kept for the promotion gate, see
+    holdout.py) are left out of training, and the model's metrics on them
+    are recorded as new_customers_*.
+
     Returns:
         The new version number. It is not promoted: see promotion.py.
     """
     s = settings
     data_file = s.ingested_dir / MERGED_DATA
-    data = pd.read_csv(data_file)
+    data = without(pd.read_csv(data_file), held_out)
     model = train(data, s.model)
     test_metrics = evaluate(model, s.test_data)
     logger.info("Test metrics: %s", test_metrics)
+    new_metrics = evaluate(model, held_out) if held_out is not None else {}
 
     X, _ = split_features_target(data)
     return registry.register(
         model,
-        params=s.model.model_dump() | {"training_rows": len(data)},
+        params=s.model.model_dump()
+        | {"training_rows": len(data), "held_out_rows": 0 if held_out is None else len(held_out)},
         metrics={
             "cv_f1": model.best_score_,
             "threshold": model.best_threshold_,
             **{f"test_{name}": value for name, value in test_metrics.items()},
+            **{f"new_customers_{name}": value for name, value in new_metrics.items()},
         },
         profile=build_profile(monitored_columns(data)),
         trained_on=read_record(s.ingested_dir / INGESTED_RECORD),
         input_example=X.head(5),
         figures={"confusion_matrix.png": confusion_matrix_figure(model, s.test_data)},
-        tags={"data_sha256": hashlib.sha256(data_file.read_bytes()).hexdigest()},
+        tags={"data_sha256": fingerprint(data)},
     )

@@ -1,6 +1,6 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. `docker compose up` starts the whole platform: MLflow server, Prefect server, API and scheduler.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse, on the test data and on new customers held out from its training. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. `docker compose up` starts the whole platform: MLflow server, Prefect server, API and scheduler.
 
 [![CI](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml)
 [![Secret scan](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml)
@@ -35,8 +35,9 @@ flowchart LR
     check -- yes --> ingest[Ingest<br/>check the data contract,<br/>merge, deduplicate, encode]
     ingest --> drift{Drift on the new files?<br/>F1 drop beyond tolerance<br/>or PSI of a column ≥ 0.1}
     drift -- no --> stop2([keep the champion,<br/>mark files as checked])
-    drift -- yes --> train[Train a challenger<br/>register it in MLflow with its<br/>metrics, data profile and lineage]
-    train --> gate{Promotion gate<br/>challenger F1 ≥<br/>champion F1 − 0.03?}
+    drift -- yes --> hold[Hold out half of<br/>the new customers]
+    hold --> train[Train a challenger on the rest<br/>register it in MLflow with its<br/>metrics, data profile and lineage]
+    train --> gate{Promotion gate, same customers<br/>for both models: not worse<br/>on the test data − 0.03<br/>and the new customers − 0.045?}
     gate -- yes --> promote([challenger becomes champion<br/>the API serves it at once])
     gate -- no --> reject([champion stays,<br/>decision recorded on the version])
 ```
@@ -93,7 +94,11 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 - **Simulation and replay:** simulated monthly batches with a made-up economic shock, and a replay that shows month by month what the loop decides and why.
 - **Model:** gradient boosting (scikit-learn's `HistGradientBoostingClassifier`) with hyperparameters tuned by Optuna, and a decision threshold chosen by cross-validation to maximise F1. `churnguard compare` reproduces the comparison with the other candidates, and `churnguard tune` the search.
 - **Model registry (MLflow):** every trained model is a version of the `churnguard` model, with its hyperparameters, cross-validated and test metrics, confusion matrix, the profile of its training data, the files it was trained on and a hash of the data. Two aliases mark what each version is for: `champion` (in production) and `challenger` (waiting for the gate). Everything stays local (a SQLite file), and MLflow's usage telemetry is turned off.
-- **Promotion gate:** a challenger becomes champion only if its F1 on the test data is no more than `promotion_tolerance` (0.03) below the champion's: two models that differ only by their random seed already differ by up to 0.03. The decision and its numbers are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
+- **Promotion gate:** a challenger becomes champion only if it is not worse than the champion, beyond a tolerance, on two sets of customers that neither was trained on:
+  - the fixed test data (2,000 customers, tolerance 0.03), so that a new model never forgets the customers the first one was judged on;
+  - when the loop retrains on new data, half of the new customers, held out from the challenger's training (tolerance 0.045), so that the gate judges both models on the customers of today. In the first shocked month, over five simulations, the challenger is ahead by up to 0.077 on the new customers, while on the test data the two models differ by at most 0.024.
+
+  Each tolerance is two standard deviations of the F1 difference between two equally good models on that many customers. The decision and its numbers are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
 - **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -162,14 +167,14 @@ LightGBM, tried separately, scored the same as scikit-learn's gradient boosting 
 | 2025-04 | | 0.656 | Tenure 0.020 | kept |
 | 2025-05 | | 0.622 | CreditScore 0.016 | kept |
 | 2025-06 | | 0.667 | Balance 0.029 | kept |
-| 2025-07 | yes | 0.597 | **Balance 0.158** | PSI Balance: v2 promoted (F1 0.633 vs 0.626) |
-| 2025-08 | yes | 0.630 | Balance 0.194 | PSI Balance: v3 promoted (F1 0.633 vs 0.633) |
-| 2025-09 | yes | 0.650 | Balance 0.124 | PSI Balance: v4 promoted (F1 0.631 vs 0.633) |
-| 2025-10 | yes | 0.665 | Balance 0.144 | PSI Balance: v5 promoted (F1 0.630 vs 0.631) |
-| 2025-11 | yes | 0.687 | Balance 0.130 | PSI Balance: v6 promoted (F1 0.633 vs 0.630) |
-| 2025-12 | yes | 0.626 | Balance 0.088 | kept |
+| 2025-07 | yes | 0.597 | **Balance 0.158** | PSI Balance: v2 promoted (F1 on new customers 0.667 vs 0.638) |
+| 2025-08 | yes | 0.599 | Balance 0.196 | PSI Balance: v3 promoted (F1 on new customers 0.632 vs 0.603) |
+| 2025-09 | yes | 0.643 | Balance 0.127 | PSI Balance: v4 promoted (F1 on new customers 0.628 vs 0.588) |
+| 2025-10 | yes | 0.684 | Balance 0.149 | PSI Balance: v5 promoted (F1 on new customers 0.670 vs 0.674) |
+| 2025-11 | yes | 0.694 | Balance 0.143 | PSI Balance: v6 promoted (F1 on new customers 0.713 vs 0.686) |
+| 2025-12 | yes | 0.625 | Balance 0.091 | kept |
 
-PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. Each challenger scores within the 0.03 tolerance of the champion on the test data, so the gate promotes it; a challenger trained on bad data is rejected (see `tests/test_monitor.py`, where half the labels of a batch are flipped). The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
+PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The gate compares each challenger with the champion on 300 new customers held out from its training (shown above) and on the test data, where the two differ by less than 0.03. A challenger trained on bad data is rejected (see `tests/test_monitor.py`, where the labels of a batch are inverted: on the new customers, inverted too, the challenger looks better, and the test data is what catches it). The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
 
 With the v1 model, the F1 check raised two false alarms in the six months before the shock: its F1 on 600 customers was mostly noise.
 
@@ -336,6 +341,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── scoring.py           F1 and other metrics of a model on a dataset
 │   ├── registry.py          MLflow registry: register, load, champion and challenger aliases
 │   ├── promotion.py         The promotion gate
+│   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
 │   ├── flows.py             The loop and the diagnostics as Prefect flows, and their schedules

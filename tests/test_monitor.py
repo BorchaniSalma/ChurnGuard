@@ -53,6 +53,9 @@ def test_drift_with_bad_labels_trains_a_challenger_that_the_gate_rejects(deploye
     assert result.outcome is Outcome.REJECTED, result.gate_reason
     assert result.challenger_version == 2
     assert result.new_model_f1 < result.deployed_f1 - s.promotion_tolerance
+    # On the held-out customers, whose labels are inverted too, the challenger
+    # looks better: the test data is what catches it.
+    assert "worse on test data" in result.gate_reason
     assert registry.version_of(CHAMPION) == 1
     # Recorded as checked, so the loop does not retrain on it every run
     assert run_once(s, registry).outcome is Outcome.NO_NEW_DATA
@@ -69,5 +72,13 @@ def test_drift_promotes_a_challenger_that_passes_the_gate(deployed, registry):
     champion = registry.load(CHAMPION)
     assert champion.version == result.challenger_version == 2
     assert champion.trained_on == {"train1.csv", "batch_2025_01.csv"}
+    # Half of the new month was held out from training to judge both models
+    params = registry.client.get_run(champion.run_id).data.params
+    assert params["held_out_rows"] == "300"
+    reference_rows = len(pd.read_csv(REFERENCE_DATA / "train1.csv").drop_duplicates())
+    assert params["training_rows"] == str(reference_rows + 300)
+    challenger_f1, champion_f1 = result.new_customers_f1
+    assert champion.metrics["new_customers_f1"] == pytest.approx(challenger_f1, abs=1e-4)
+    assert "on new customers (300)" in result.gate_reason
     # The champion's recorded score is its own (the step 1 bug, still covered)
     assert champion.metrics["test_f1"] == pytest.approx(score(champion.model, s.test_data), abs=1e-4)

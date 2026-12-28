@@ -3,6 +3,7 @@ import json
 import pandas as pd
 import pytest
 
+from churnguard.config import Settings
 from churnguard.contract import validate_batch
 from churnguard.simulation import REPLAY_MARKER, Scenario, replay, simulate_batches
 from tests.conftest import FAST_MODEL, REFERENCE_DATA, TEST_DATA
@@ -61,10 +62,7 @@ def test_replay_detects_the_shock_with_psi(tmp_path, pool):
         batches,
         workspace,
         reference_file=REFERENCE_DATA / "train1.csv",
-        test_data=TEST_DATA,
-        f1_tolerance=0.05,
-        psi_threshold=0.1,
-        model_settings=FAST_MODEL,
+        settings=Settings(test_data=TEST_DATA, model=FAST_MODEL),
     )
 
     assert len(timeline) == 3
@@ -86,9 +84,7 @@ def test_replay_refuses_a_folder_it_did_not_create(tmp_path, pool):
             tmp_path / "batches",
             tmp_path / "mine",
             reference_file=REFERENCE_DATA / "train1.csv",
-            test_data=TEST_DATA,
-            f1_tolerance=0.05,
-            psi_threshold=0.1,
+            settings=Settings(test_data=TEST_DATA),
         )
     assert (tmp_path / "mine" / "important.txt").exists()
     assert not (tmp_path / "mine" / REPLAY_MARKER).exists()

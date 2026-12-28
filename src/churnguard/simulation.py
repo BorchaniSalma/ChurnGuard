@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from churnguard.config import ModelSettings, Settings
+from churnguard.config import Settings
 from churnguard.ingestion import ingest
 from churnguard.monitor import MonitorResult, run_once
 from churnguard.promotion import evaluate_and_promote
@@ -119,7 +119,11 @@ def _replay_row(month: dict, result: MonitorResult) -> dict:
     gate = ""
     if result.challenger_version is not None:
         verdict = "promoted" if result.gate_reason.startswith("promoted") else "rejected"
-        gate = f"v{result.challenger_version} {verdict} (F1 {result.new_model_f1:.3f} vs {result.deployed_f1:.3f})"
+        if result.new_customers_f1:
+            new, old = result.new_customers_f1
+            gate = f"v{result.challenger_version} {verdict} (F1 on new customers {new:.3f} vs {old:.3f})"
+        else:
+            gate = f"v{result.challenger_version} {verdict} (F1 {result.new_model_f1:.3f} vs {result.deployed_f1:.3f})"
     return {
         "month": month["month"],
         "shocked": month["shocked"],
@@ -132,6 +136,8 @@ def _replay_row(month: dict, result: MonitorResult) -> dict:
         "reasons": "; ".join(reasons),
         "challenger": result.challenger_version,
         "new_model_f1": result.new_model_f1,
+        "new_customers_f1": result.new_customers_f1[0] if result.new_customers_f1 else None,
+        "champion_new_customers_f1": result.new_customers_f1[1] if result.new_customers_f1 else None,
         "gate": gate,
     }
 
@@ -141,18 +147,15 @@ def replay(
     workspace: Path,
     *,
     reference_file: Path,
-    test_data: Path,
-    f1_tolerance: float,
-    psi_threshold: float,
-    promotion_tolerance: float = 0.03,
-    model_settings: ModelSettings | None = None,
+    settings: Settings,
 ) -> pd.DataFrame:
     """
     Replay the monitoring loop over simulated months, in a separate workspace.
 
     A first model is trained on reference_file and promoted in the workspace's
     own registry; then each month's batch arrives in turn and the loop runs
-    once. The real registry (mlruns/) is never touched.
+    once, with the given settings (thresholds, gate, model) but the
+    workspace's folders. The real registry is never touched.
 
     Returns:
         One row per month (also saved as replay.csv in the workspace).
@@ -166,16 +169,14 @@ def replay(
     workspace.mkdir(parents=True)
     (workspace / REPLAY_MARKER).touch()
 
-    s = Settings(
-        source_dir=workspace / "source",
-        ingested_dir=workspace / "ingested",
-        test_data=test_data,
-        mlflow_dir=workspace / "mlruns",
-        reports_dir=workspace / "reports",
-        f1_tolerance=f1_tolerance,
-        psi_threshold=psi_threshold,
-        promotion_tolerance=promotion_tolerance,
-        model=model_settings or ModelSettings(),
+    s = settings.model_copy(
+        update={
+            "source_dir": workspace / "source",
+            "ingested_dir": workspace / "ingested",
+            "mlflow_dir": workspace / "mlruns",
+            "reports_dir": workspace / "reports",
+            "tracking_uri": None,
+        }
     )
     s.source_dir.mkdir()
     shutil.copy(reference_file, s.source_dir)
