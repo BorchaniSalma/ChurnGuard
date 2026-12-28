@@ -1,5 +1,5 @@
 {
-  "name": "Risk Assessment System",
+  "name": "ChurnGuard",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
   "postCreateCommand": "pip install --user uv && uv sync && uv run pre-commit install",
   "forwardPorts": [

@@ -1,6 +1,6 @@
-# ML Model Scoring, Monitoring and Re-deployment System
+# ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so retrains, re-scores and re-deploys it. It then runs diagnostics (latency, data integrity, dependency staleness) and serves everything through a Flask API. A cron job runs the whole loop.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so retrains, re-scores and re-deploys it. Diagnostics (latency, data integrity, dependency staleness) and predictions are served through an API, and a cron job runs the loop.
 
 [![CI](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml)
 [![Secret scan](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml)
@@ -12,7 +12,7 @@
 
 The model predicts customer churn (`Exited`) from bank-customer data with a logistic regression. The project is about the **lifecycle around the model**, not the model itself.
 
-> Built as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, starting from Udacity's starter template.
+> Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
 
 ## Contents
 
@@ -23,7 +23,7 @@ The model predicts customer churn (`Exited`) from bank-customer data with a logi
 5. [How to run](#how-to-run)
 6. [API](#api)
 7. [Project structure](#project-structure)
-8. [What I'd do next](#what-id-do-next)
+8. [Roadmap](#roadmap)
 
 ## Lifecycle
 
@@ -37,31 +37,35 @@ flowchart LR
     drift -- yes --> train[Retrain]
     train --> score[Score<br/>F1 on test data]
     score --> deploy[Re-deploy<br/>model, score, ingested files]
-    deploy --> diagnose[Diagnose<br/>latency, missing data,<br/>outdated packages]
-    diagnose --> report[Report<br/>confusion matrix, API calls]
+    deploy --> report[Report<br/>confusion matrix]
 ```
 
-| Step | Script | Output |
-|---|---|---|
-| Ingest | `ingestion.py` | `ingesteddata/finaldata.csv`, `ingesteddata/ingestedfiles.txt` |
-| Train | `training.py` | `practicemodels/bettertrainedmodel.pkl` |
-| Score | `scoring.py` | `practicemodels/latestscore.txt` (F1 on `testdata/`) |
-| Deploy | `deployment.py` | copies the model, score and ingested-file list to `production_deployment/` |
-| Diagnose | `diagnostics.py` | predictions, summary statistics, missing-data %, step timings, outdated packages |
-| Report | `reporting.py` | `practicemodels/confusionmatrix.png` (deployed model on test data) |
-| Orchestrate | `fullprocess.py` | runs the loop above |
+Each step is a module of the `churnguard` package and a sub-command of the `churnguard` command:
 
-The folders are set in [`config.json`](config.json).
+| Step | Command | Module | Output |
+|---|---|---|---|
+| Ingest | `churnguard ingest` | `ingestion.py` | `ingesteddata/finaldata.csv`, `ingesteddata/ingestedfiles.txt` |
+| Train | `churnguard train` | `training.py` | `practicemodels/bettertrainedmodel.pkl` |
+| Score | `churnguard score` | `scoring.py` | `practicemodels/latestscore.txt` (F1 on `testdata/`) |
+| Deploy | `churnguard deploy` | `deployment.py` | copies the model, score and ingested-file list to `production_deployment/` |
+| Report | `churnguard report` | `reporting.py` | `practicemodels/confusionmatrix.png` (deployed model on test data) |
+| Diagnose | `churnguard diagnose` | `diagnostics.py` | summary statistics, missing-data %, step timings, outdated packages |
+| Orchestrate | `churnguard monitor` | `monitor.py` | runs the loop above once |
+
+The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can be overridden with an environment variable such as `CHURNGUARD_MODEL_DIR` (see [`config.py`](src/churnguard/config.py)).
 
 ## Features
 
 - **New-data detection:** compares the files in `sourcedata/` with the list of files the deployed model was trained on.
 - **Drift detection:** scores the deployed model on the newly ingested data. If its F1 score is lower than the deployed score, it retrains and re-deploys.
-- **Consistent preprocessing:** a single module ([`preprocessing.py`](preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
+- **Safe re-deployment:** the newly trained model is scored before it is deployed, and deployment checks every file before copying any, so production never ends up with a model and a score that don't match.
+- **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
-  - how long the ingestion and training steps take;
+  - how long the ingestion and training steps take (measured in a temporary folder, so it never replaces the model);
   - summary statistics and the share of missing values per column;
   - outdated dependencies.
+- **Command line:** one `churnguard` command for every step, built with Typer.
+- **Typed settings:** validated with pydantic-settings; a typo in the settings file is an error, not a silent default.
 - **Flask API** for predictions, the deployed score, summary statistics and diagnostics.
 - **Scheduling** with cron ([`cronjob.txt`](cronjob.txt)).
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
@@ -72,6 +76,7 @@ The folders are set in [`config.json`](config.json).
 | Area | Tools |
 |---|---|
 | Data and model | pandas, scikit-learn (logistic regression) |
+| Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
 | API | Flask, gunicorn |
 | Reporting | matplotlib, seaborn |
 | Scheduling | cron |
@@ -79,10 +84,13 @@ The folders are set in [`config.json`](config.json).
 
 ## Results
 
-<!-- TODO(Salma): retrain with the fixed preprocessing (see "How to run", step 2), then add here:
-- the F1 score from practicemodels/latestscore.txt
-- the confusion matrix: ![Confusion matrix](practicemodels/confusionmatrix.png)
-The committed model and score predate the encoding fix, so their numbers are not representative. -->
+Baseline (v1, the original logistic regression), trained on the 8,000 customers of `practicedata/` and scored on the 2,000 held-out customers of `testdata/`:
+
+| Accuracy | Precision | Recall | F1 |
+|---|---|---|---|
+| 0.801 | 0.450 | 0.069 | 0.119 |
+
+This baseline is weak, and the numbers show why accuracy alone misleads: 19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy. The model finds only 27 of the 393 customers who left. Improving it is step 3 of the [roadmap](docs/ROADMAP.md).
 
 ## How to run
 
@@ -97,46 +105,51 @@ uv sync                          # creates .venv from uv.lock (installs Python 3
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pre-commit install               # ruff, uv-lock and gitleaks before each commit
 pytest -q --cov
+churnguard --help                # lists every command
 ```
 
-No uv? `pip install -r requirements.txt pytest` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
+Without activating the environment, prefix commands with `uv run` (for example `uv run churnguard --help`).
+
+No uv? `pip install -r requirements.txt -e . pytest` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
 
 ### 2. Train and deploy a first model
 
-`ingestion.py` reads new data from `sourcedata/`. Start with the practice data:
+Ingestion reads new data from `sourcedata/`. Start with the practice data:
 
 ```bash
 cp practicedata/*.csv sourcedata/
-python ingestion.py      # -> ingesteddata/finaldata.csv
-python training.py       # -> practicemodels/bettertrainedmodel.pkl
-python scoring.py        # -> practicemodels/latestscore.txt
-python deployment.py     # -> production_deployment/
-python reporting.py      # -> practicemodels/confusionmatrix.png
-python diagnostics.py    # prints the diagnostics
+churnguard ingest        # -> ingesteddata/finaldata.csv
+churnguard train         # -> practicemodels/bettertrainedmodel.pkl
+churnguard score         # -> practicemodels/latestscore.txt
+churnguard deploy        # -> production_deployment/
+churnguard report        # -> practicemodels/confusionmatrix.png
+churnguard diagnose      # prints the diagnostics as JSON
 ```
 
 ### 3. Start the API
 
 ```bash
-python app.py            # http://localhost:5000
-python apicalls.py       # in a second terminal; writes practicemodels/apireturns.txt
+churnguard serve         # http://localhost:5000
+churnguard api-report    # in a second terminal; writes practicemodels/apireturns.txt
 ```
+
+In production, run it with gunicorn instead: `gunicorn "churnguard.api:create_app()"`.
 
 ### 4. Run the monitoring loop
 
 Drop a new CSV file with the same columns into `sourcedata/`, then run:
 
 ```bash
-python fullprocess.py
+churnguard monitor
 ```
 
 It stops if there is no new data, or if the deployed model does not score worse on it. Otherwise it retrains, re-deploys and reports.
 
 ### 5. Schedule it with cron
 
-1. In [`cronjob.txt`](cronjob.txt), replace `/path/to/Risk-Assessment-System` with the absolute path of your clone. If you use a virtual environment, use its `python` instead of `python3`.
+1. In [`cronjob.txt`](cronjob.txt), replace `/path/to/Risk-Assessment-System` with the absolute path of your clone.
 2. Run `crontab -e` and paste the line.
-3. The loop then runs every 10 minutes and appends its output to `fullprocess.log`.
+3. The loop then runs every 10 minutes and appends its output to `monitor.log`.
 
 ## API
 
@@ -147,7 +160,7 @@ It stops if there is no new data, or if the deployed model does not score worse 
 | GET | `/summarystats` | Mean, median and standard deviation of each numeric column |
 | GET | `/diagnostics` | Missing-data %, step timings and outdated packages |
 
-`/diagnostics` re-runs ingestion and training to time them, so it takes a few seconds.
+`/diagnostics` times ingestion and training by running them in a temporary folder, so it takes a few seconds but changes nothing.
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
@@ -159,18 +172,23 @@ curl localhost:5000/scoring
 
 ```
 .
-├── config.json              Folder settings
-├── pyproject.toml, uv.lock  Dependencies (uv), pytest, coverage and ruff settings
-├── preprocessing.py         Shared cleaning, encoding and feature selection
-├── ingestion.py             Merge new CSV files
-├── training.py              Train the logistic regression
-├── scoring.py               F1 score of a model on a dataset
-├── deployment.py            Copy model, score and file list to production
-├── diagnostics.py           Latency, data integrity and dependency checks
-├── reporting.py             Confusion matrix
-├── fullprocess.py           Monitoring loop (new data -> drift -> re-deploy)
-├── app.py, wsgi.py          Flask API
-├── apicalls.py              Calls every endpoint and saves the responses
+├── churnguard.toml          Folder settings
+├── pyproject.toml, uv.lock  Package, dependencies (uv), pytest, coverage and ruff settings
+├── src/churnguard/
+│   ├── cli.py               The churnguard command
+│   ├── config.py            Typed settings (churnguard.toml, CHURNGUARD_* variables)
+│   ├── artifacts.py         Names of the files the steps share, and how to read and write them
+│   ├── preprocessing.py     Shared cleaning, encoding and feature selection
+│   ├── ingestion.py         Merge new CSV files, find files not seen yet
+│   ├── training.py          Train the logistic regression
+│   ├── scoring.py           F1 score of a model on a dataset
+│   ├── deployment.py        Copy model, score and file list to production
+│   ├── monitor.py           Monitoring loop (new data -> drift -> re-deploy)
+│   ├── diagnostics.py       Latency, data integrity and dependency checks
+│   ├── reporting.py         Confusion matrix
+│   ├── api.py               Flask API
+│   └── api_client.py        Calls every endpoint and saves the responses
+├── docs/                    Roadmap, design decisions and step notes
 ├── cronjob.txt              Cron schedule
 ├── sourcedata/              New data arrives here
 ├── practicedata/            Training data (train1.csv, train2.csv)
@@ -181,13 +199,9 @@ curl localhost:5000/scoring
 └── tests/                   pytest suite
 ```
 
-## What I'd do next
+## Roadmap
 
-- **Drift reports:** replace the F1 comparison with Evidently AI data-drift and model-quality reports.
-- **Model registry:** track models in the MLflow Model Registry with staging and production stages, instead of copying pickle files.
-- **Orchestration:** schedule the loop with Prefect or Dagster instead of cron, to get retries, logs and a UI.
-- **Serving:** serve the model with FastAPI in Docker.
-- **Explanations:** add SHAP explanations for individual predictions.
+ChurnGuard is being rebuilt step by step into a production-style ML platform: a stronger model, data validation, an MLflow model registry with a promotion gate, FastAPI and Docker, Prefect orchestration, drift monitoring with Evidently, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 
