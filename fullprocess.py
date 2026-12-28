@@ -36,6 +36,7 @@ with open("config.json") as f:
 input_folder_path = Path(config["input_folder_path"])
 dataset_csv_path = Path(config["output_folder_path"])
 prod_deployment_path = Path(config["prod_deployment_path"])
+model_path = Path(config["output_model_path"])
 
 
 def find_new_files(input_folder, ingested_files_record):
@@ -85,7 +86,10 @@ def main():
 
     logging.info("Model drift detected: retraining and re-deploying.")
     train_model()
-    score_model()
+    # Score the model that was just trained (in output_model_path), not the
+    # deployed one, and write latestscore.txt next to it so that deployment
+    # copies the score that belongs to the new model.
+    score_model(model_dir=model_path, score_dir=model_path)
     store_model_into_pickle()
 
     # Diagnostics and reporting for the re-deployed model

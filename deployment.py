@@ -28,13 +28,14 @@ def store_model_into_pickle():
     """
     Copy necessary files to the deployment directory.
 
-    This function copies the latest 'trainedmodel.pkl' file,
+    This function copies the latest 'bettertrainedmodel.pkl' file,
     'latestscore.txt' value,
     and 'ingestedfiles.txt' file from their respective locations to
     the deployment directory specified in 'config.json'.
 
-    Returns:
-        None
+    Raises:
+        FileNotFoundError: If any of the files is missing; nothing is
+            copied in that case.
     """
     files_to_copy = {
         "ingestedfiles.txt": output_folder_path / "ingestedfiles.txt",
@@ -42,15 +43,17 @@ def store_model_into_pickle():
         "latestscore.txt": model_path / "latestscore.txt",
     }
 
+    # Check everything first: a half-copied deployment (new model, old score)
+    # is worse than no deployment at all.
+    missing = [str(path) for path in files_to_copy.values() if not path.exists()]
+    if missing:
+        raise FileNotFoundError(f"Cannot deploy, missing: {', '.join(missing)}")
+
+    prod_deployment_path.mkdir(parents=True, exist_ok=True)
     for filename, filepath in files_to_copy.items():
-        try:
-            destination = prod_deployment_path / filename
-            shutil.copy(filepath, destination)
-            logging.info(f"Copied {filename} to {destination}")
-        except FileNotFoundError:
-            logging.error(f"File {filename} not found at {filepath}")
-        except Exception as e:
-            logging.error(f"Error copying {filename} to {destination}: {e}")
+        destination = prod_deployment_path / filename
+        shutil.copy(filepath, destination)
+        logging.info(f"Copied {filename} to {destination}")
 
 
 if __name__ == "__main__":
