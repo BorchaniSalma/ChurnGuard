@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from churnguard.artifacts import MERGED_DATA
-from churnguard.config import Settings
+from churnguard.config import ModelSettings, Settings
 from churnguard.deployment import deploy
 from churnguard.ingestion import ingest
 from churnguard.monitor import MonitorResult, run_once
@@ -138,6 +138,7 @@ def replay(
     test_data: Path,
     f1_tolerance: float,
     psi_threshold: float,
+    model_settings: ModelSettings | None = None,
 ) -> pd.DataFrame:
     """
     Replay the monitoring loop over simulated months, in a separate workspace.
@@ -166,11 +167,12 @@ def replay(
         production_dir=workspace / "production",
         f1_tolerance=f1_tolerance,
         psi_threshold=psi_threshold,
+        model=model_settings or ModelSettings(),
     )
     s.source_dir.mkdir()
     shutil.copy(reference_file, s.source_dir)
     ingest(s.source_dir, s.ingested_dir)
-    train(s.ingested_dir / MERGED_DATA, s.model_dir)
+    train(s.ingested_dir / MERGED_DATA, s.model_dir, model_settings)
     score(s.model_dir, s.test_data, score_dir=s.model_dir)
     deploy(s.model_dir, s.ingested_dir, s.production_dir)
 

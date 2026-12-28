@@ -26,6 +26,10 @@ churnguard = "churnguard.cli:app"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# Installed for local work; a production image installs neither (uv sync --no-default-groups)
+default-groups = ["dev", "experiments"]
+
 [tool.hatch.version]
 path = "src/churnguard/__init__.py"
 
@@ -35,6 +39,9 @@ dev = [
     "pytest-cov==6.0.0",
     "ruff==0.17.8",
     "pre-commit==4.7.0",
+]
+experiments = [
+    "optuna==5.1.0",
 ]
 
 [tool.pytest.ini_options]

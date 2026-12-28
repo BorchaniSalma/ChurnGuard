@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from churnguard.artifacts import load_model
+from churnguard.config import ModelSettings
 from churnguard.ingestion import ingest
 from churnguard.preprocessing import TARGET_COLUMN
 from churnguard.training import train
@@ -41,7 +42,7 @@ def missing_percentage(data_file: Path) -> dict[str, float]:
     return (df.isna().mean() * 100).to_dict()
 
 
-def execution_time(source_dir: Path) -> dict[str, float]:
+def execution_time(source_dir: Path, model_settings: ModelSettings | None = None) -> dict[str, float]:
     """
     Time ingestion and training, in seconds.
 
@@ -55,7 +56,7 @@ def execution_time(source_dir: Path) -> dict[str, float]:
         ingestion_time = timeit.default_timer() - start
 
         start = timeit.default_timer()
-        train(tmp / "finaldata.csv", tmp)
+        train(tmp / "finaldata.csv", tmp, model_settings)
         training_time = timeit.default_timer() - start
     return {"ingestion_time": ingestion_time, "training_time": training_time}
 

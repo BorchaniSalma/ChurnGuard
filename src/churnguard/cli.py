@@ -57,16 +57,18 @@ def train() -> None:
     from churnguard.training import train as run
 
     s = get_settings()
-    typer.echo(f"Model saved to {run(s.ingested_dir / MERGED_DATA, s.model_dir)}")
+    typer.echo(f"Model saved to {run(s.ingested_dir / MERGED_DATA, s.model_dir, s.model)}")
 
 
 @app.command()
 def score() -> None:
     """Score the newly trained model on the test data and save its F1."""
+    from churnguard.scoring import evaluate
     from churnguard.scoring import score as run
 
     s = get_settings()
     typer.echo(f"F1 = {run(s.model_dir, s.test_data, score_dir=s.model_dir):.4f}")
+    typer.echo(f"All metrics: {evaluate(s.model_dir, s.test_data)}")
 
 
 @app.command()
@@ -118,7 +120,7 @@ def diagnose(
     result = {
         "summary_statistics": diagnostics.summary_statistics(s.ingested_dir / MERGED_DATA),
         "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-        "execution_time": diagnostics.execution_time(s.source_dir),
+        "execution_time": diagnostics.execution_time(s.source_dir, s.model),
         "outdated_packages": diagnostics.outdated_packages() if outdated else "skipped",
     }
     typer.echo(json.dumps(result, indent=2))
@@ -188,6 +190,7 @@ def replay(
         test_data=s.test_data,
         f1_tolerance=s.f1_tolerance,
         psi_threshold=s.psi_threshold,
+        model_settings=s.model,
     )
     typer.echo(f"\n{'month':<8} {'shock':<6} {'F1 new data':>11} {'top PSI':>18}  decision")
     for row in timeline.itertuples():
