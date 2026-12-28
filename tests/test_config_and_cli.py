@@ -61,3 +61,15 @@ def test_cli_manual_lifecycle(cli_settings):
     result = runner.invoke(app, ["diagnose", "--no-outdated"])
     assert result.exit_code == 0, result.output
     assert '"execution_time"' in result.output
+
+
+def test_cli_simulate_and_replay(tmp_path):
+    batches, workspace = tmp_path / "batches", tmp_path / "replay"
+    result = runner.invoke(app, ["simulate", "--months", "2", "--shock-month", "2", "--output", str(batches)])
+    assert result.exit_code == 0, result.output
+    assert "2 simulated months" in result.output
+
+    result = runner.invoke(app, ["replay", "--batches", str(batches), "--workspace", str(workspace)])
+    assert result.exit_code == 0, result.output
+    assert "2025-02  yes" in result.output
+    assert "retrained" in result.output
