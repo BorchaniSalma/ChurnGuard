@@ -17,3 +17,6 @@ edited after it is merged; a new record replaces it instead.
 | [0008](0008-gradient-boosting.md) | Gradient boosting from scikit-learn, not LightGBM | 3 |
 | [0009](0009-threshold-for-f1.md) | Choose the decision threshold by cross-validation to maximise F1 | 3 |
 | [0010](0010-tuning-is-an-experiment.md) | Tuning is a reviewed experiment, not part of retraining | 3 |
+| [0011](0011-mlflow-registry.md) | Track every model in an MLflow registry, with champion and challenger aliases | 4 |
+| [0012](0012-promotion-gate.md) | A promotion gate: the challenger must not be worse than the champion | 4 |
+| [0013](0013-skops-not-pickle.md) | Save models with skops and a reviewed list of types, not pickle | 4 |

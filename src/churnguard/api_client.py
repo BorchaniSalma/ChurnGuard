@@ -23,6 +23,7 @@ def collect_api_report(base_url: str, test_data: Path, output_dir: Path, timeout
     Returns:
         Path of the saved report (output_dir/apireturns.txt).
     """
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     base_url = base_url.rstrip("/")
 
     def call(method: str, endpoint: str, **kwargs):

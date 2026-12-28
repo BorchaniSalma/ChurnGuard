@@ -24,7 +24,6 @@ apireturns.txt
 data/source/*.csv
 data/ingested/
 data/simulated/
-models/latest/
 runs/
 reports/
 

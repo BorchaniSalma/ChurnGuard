@@ -52,33 +52,69 @@ def ingest() -> None:
 
 @app.command()
 def train() -> None:
-    """Train a new model on the ingested data."""
-    from churnguard.artifacts import MERGED_DATA
-    from churnguard.training import train as run
+    """Train a model on the ingested data and register it as the challenger."""
+    from churnguard.registry import Registry
+    from churnguard.training import train_candidate
 
     s = get_settings()
-    typer.echo(f"Model saved to {run(s.ingested_dir / MERGED_DATA, s.model_dir, s.model)}")
+    registry = Registry(s.mlflow_dir)
+    version = train_candidate(s, registry)
+    metrics = registry.load(version).metrics
+    typer.echo(f"Registered version {version} as the challenger")
+    typer.echo(", ".join(f"{name} {metrics[f'test_{name}']:.3f}" for name in ["f1", "recall", "precision", "roc_auc"]))
+    typer.echo("Next: `churnguard promote` to put it through the promotion gate")
 
 
 @app.command()
-def score() -> None:
-    """Score the newly trained model on the test data and save its F1."""
-    from churnguard.scoring import evaluate
-    from churnguard.scoring import score as run
+def promote(
+    version: Annotated[int | None, typer.Option(help="Version to promote (default: the challenger).")] = None,
+    force: Annotated[bool, typer.Option(help="Promote even if the gate rejects it.")] = False,
+) -> None:
+    """Make a model version the champion, if the promotion gate allows it."""
+    from churnguard.promotion import evaluate_and_promote
+    from churnguard.registry import CHALLENGER, Registry
 
     s = get_settings()
-    typer.echo(f"F1 = {run(s.model_dir, s.test_data, score_dir=s.model_dir):.4f}")
-    typer.echo(f"All metrics: {evaluate(s.model_dir, s.test_data)}")
+    registry = Registry(s.mlflow_dir)
+    if version is None:
+        version = registry.version_of(CHALLENGER)
+    if version is None:
+        raise typer.BadParameter("No challenger: run `churnguard train` first")
+    decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance, force=force)
+    typer.echo(f"Version {version}: {decision.reason}")
+    if not decision.promote:
+        raise typer.Exit(1)
 
 
 @app.command()
-def deploy() -> None:
-    """Copy the newly trained model and its score to production."""
-    from churnguard.deployment import deploy as run
+def ui(port: Annotated[int, typer.Option(help="Port of the web interface.")] = 5001) -> None:
+    """Browse runs, metrics and model versions in MLflow's web interface."""
+    import os
+    import subprocess
+    import sys
 
-    s = get_settings()
-    run(s.model_dir, s.ingested_dir, s.production_dir)
-    typer.echo(f"Deployed to {s.production_dir}")
+    from churnguard.registry import Registry
+
+    registry = Registry(get_settings().mlflow_dir)
+    typer.echo(f"MLflow UI on http://127.0.0.1:{port} (Ctrl+C to stop)")
+    command = [sys.executable, "-m", "mlflow", "ui", "--backend-store-uri", registry.tracking_uri, "--port", str(port)]
+    # The UI is a separate program: pass on the settings that keep it local and quiet
+    subprocess.run(command, env=os.environ | {"MLFLOW_DISABLE_TELEMETRY": "true", "MLFLOW_DISABLE_AGENT_HINT": "1"})
+
+
+@app.command()
+def models() -> None:
+    """List the registered model versions, newest first."""
+    from churnguard.registry import Registry
+
+    rows = Registry(get_settings().mlflow_dir).versions()
+    if not rows:
+        typer.echo("No model registered yet: run `churnguard train`")
+        return
+    typer.echo(f"{'version':>7}  {'aliases':<20} {'test F1':>7}  gate")
+    for row in rows:
+        f1 = f"{row['test_f1']:.3f}" if row["test_f1"] is not None else "-"
+        typer.echo(f"{row['version']:>7}  {row['aliases']:<20} {f1:>7}  {row['gate']}")
 
 
 @app.command()
@@ -87,25 +123,25 @@ def monitor() -> None:
     from churnguard.monitor import Outcome, run_once
 
     result = run_once(get_settings())
-    typer.echo(result.outcome.value)
+    typer.echo(f"{result.outcome.value} (champion: version {result.champion_version})")
     if result.outcome is not Outcome.NO_NEW_DATA:
         typer.echo(f"  new files: {', '.join(result.new_files)}")
-        typer.echo(
-            f"  F1 of the deployed model: {result.deployed_f1:.3f} on test data, {result.batch_f1:.3f} on new data"
-        )
+        typer.echo(f"  champion F1: {result.deployed_f1:.3f} on test data, {result.batch_f1:.3f} on new data")
         top = ", ".join(f"{column} {value:.3f}" for column, value in list(result.psi.items())[:3])
         typer.echo(f"  highest PSI: {top}")
-    if result.new_model_f1 is not None:
-        typer.echo(f"  F1 of the new model on test data: {result.new_model_f1:.3f}")
+    if result.challenger_version is not None:
+        typer.echo(f"  challenger: version {result.challenger_version}, {result.gate_reason}")
 
 
 @app.command()
 def report() -> None:
-    """Save the confusion matrix of the deployed model on the test data."""
+    """Save the confusion matrix of the champion on the test data."""
+    from churnguard.registry import CHAMPION, Registry
     from churnguard.reporting import save_confusion_matrix
 
     s = get_settings()
-    typer.echo(f"Saved {save_confusion_matrix(s.production_dir, s.test_data, s.model_dir)}")
+    champion = Registry(s.mlflow_dir).load(CHAMPION)
+    typer.echo(f"Saved {save_confusion_matrix(champion.model, s.test_data, s.reports_dir)}")
 
 
 @app.command()
@@ -140,7 +176,7 @@ def api_report() -> None:
     from churnguard.api_client import collect_api_report
 
     s = get_settings()
-    typer.echo(f"Saved {collect_api_report(s.api_url, s.test_data, s.model_dir)}")
+    typer.echo(f"Saved {collect_api_report(s.api_url, s.test_data, s.reports_dir)}")
 
 
 @app.command()
@@ -190,12 +226,13 @@ def replay(
         test_data=s.test_data,
         f1_tolerance=s.f1_tolerance,
         psi_threshold=s.psi_threshold,
+        promotion_tolerance=s.promotion_tolerance,
         model_settings=s.model,
     )
     typer.echo(f"\n{'month':<8} {'shock':<6} {'F1 new data':>11} {'top PSI':>18}  decision")
     for row in timeline.itertuples():
         psi = f"{row.top_psi_column} {row.top_psi:.3f}"
-        decision = f"retrained ({row.reasons})" if row.outcome == "REDEPLOYED" else "kept"
+        decision = "kept" if not row.reasons else f"{row.reasons}: {row.gate}"
         shock = "yes" if row.shocked else ""
         typer.echo(f"{row.month:<8} {shock:<6} {row.batch_f1:>11.3f} {psi:>18}  {decision}")
     typer.echo(f"\nSaved to {workspace / REPLAY_FILE}")

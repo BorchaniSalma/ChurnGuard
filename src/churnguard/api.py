@@ -1,8 +1,11 @@
 """
-HTTP API: predictions, the deployed score and diagnostics.
+HTTP API: predictions of the champion model, its score and diagnostics.
 
 Run it with `churnguard serve` (development) or gunicorn:
     gunicorn "churnguard.api:create_app()"
+
+The champion is looked up on every request (a few milliseconds) and reloaded
+only when it changes, so a newly promoted model is served without a restart.
 """
 
 import logging
@@ -11,14 +14,15 @@ import pandas as pd
 from flask import Flask, jsonify, request
 
 from churnguard import diagnostics
-from churnguard.artifacts import MERGED_DATA, read_score
+from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
 from churnguard.preprocessing import clean_dataset, split_features_target
+from churnguard.registry import ChampionCache, NoChampionError, Registry
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> Flask:
+def create_app(settings: Settings | None = None, registry: Registry | None = None) -> Flask:
     """
     Build the Flask app.
 
@@ -26,7 +30,12 @@ def create_app(settings: Settings | None = None) -> Flask:
     other deployments) can give it their own settings.
     """
     s = settings or get_settings()
+    champion = ChampionCache(registry or Registry(s.mlflow_dir))
     app = Flask(__name__)
+
+    @app.errorhandler(NoChampionError)
+    def no_champion(error):
+        return jsonify({"error": str(error)}), 503
 
     @app.post("/prediction")
     def prediction():
@@ -39,12 +48,13 @@ def create_app(settings: Settings | None = None) -> Flask:
         except (KeyError, TypeError, FileNotFoundError, pd.errors.ParserError) as e:
             return jsonify({"error": f"Expected a JSON body with a readable 'file_name': {e}"}), 400
         features, _ = split_features_target(data)
-        return jsonify(diagnostics.predict(s.production_dir, features).tolist())
+        return jsonify(champion.get().model.predict(features).tolist())
 
     @app.get("/scoring")
     def scoring():
-        """F1 score of the deployed model on the test data."""
-        return jsonify({"score": read_score(s.production_dir)})
+        """F1 score of the champion on the test data, and its version."""
+        current = champion.get()
+        return jsonify({"score": current.metrics["test_f1"], "version": current.version})
 
     @app.get("/summarystats")
     def summary_stats():

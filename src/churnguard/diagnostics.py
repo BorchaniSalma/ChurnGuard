@@ -13,21 +13,14 @@ import timeit
 from importlib import metadata
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-from churnguard.artifacts import load_model
 from churnguard.config import ModelSettings
 from churnguard.ingestion import ingest
 from churnguard.preprocessing import TARGET_COLUMN
 from churnguard.training import train
 
 logger = logging.getLogger(__name__)
-
-
-def predict(model_dir: Path, features: pd.DataFrame) -> np.ndarray:
-    """Predictions of the model in model_dir for cleaned features."""
-    return load_model(model_dir).predict(features)
 
 
 def summary_statistics(data_file: Path) -> dict[str, dict[str, float]]:
@@ -46,8 +39,8 @@ def execution_time(source_dir: Path, model_settings: ModelSettings | None = None
     """
     Time ingestion and training, in seconds.
 
-    Both run in a temporary folder, so measuring them never replaces the
-    ingested data or the trained model.
+    Ingestion writes to a temporary folder and the model is not registered,
+    so measuring never changes the ingested data or the registry.
     """
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -56,7 +49,7 @@ def execution_time(source_dir: Path, model_settings: ModelSettings | None = None
         ingestion_time = timeit.default_timer() - start
 
         start = timeit.default_timer()
-        train(tmp / "finaldata.csv", tmp, model_settings)
+        train(pd.read_csv(tmp / "finaldata.csv"), model_settings)
         training_time = timeit.default_timer() - start
     return {"ingestion_time": ingestion_time, "training_time": training_time}
 
