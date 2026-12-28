@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from churnguard.artifacts import MERGED_DATA, read_ingested_record, write_ingested_record
+from churnguard.contract import validate_batch
 from churnguard.preprocessing import clean_dataset
 
 logger = logging.getLogger(__name__)
@@ -21,8 +22,10 @@ def ingest(source_dir: Path, output_dir: Path) -> list[str]:
     encoded (see preprocessing.clean_dataset). The names of the files used
     are recorded in output_dir/ingestedfiles.txt.
 
-    Empty files are skipped. A file that cannot be parsed stops ingestion
-    with an error: training on partial data without noticing is worse.
+    Every file is checked against the data contract (see contract.py).
+    Empty files are skipped. A file that cannot be parsed, or breaks the
+    contract, stops ingestion with an error: training on partial or wrong
+    data without noticing is worse.
 
     Args:
         source_dir: Folder containing the source CSV files.
@@ -32,6 +35,7 @@ def ingest(source_dir: Path, output_dir: Path) -> list[str]:
         Names of the ingested files, sorted.
 
     Raises:
+        DataContractError: If a file breaks the data contract.
         ValueError: If there is no data to ingest.
     """
     source_dir, output_dir = Path(source_dir), Path(output_dir)
@@ -47,7 +51,7 @@ def ingest(source_dir: Path, output_dir: Path) -> list[str]:
         if df.empty:
             logger.warning("Skipping empty file: %s", path)
             continue
-        frames.append(df)
+        frames.append(validate_batch(df, path.name))
         ingested.append(path.name)
 
     if not frames:
