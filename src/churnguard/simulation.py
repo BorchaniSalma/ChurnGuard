@@ -22,13 +22,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from churnguard.artifacts import MERGED_DATA
 from churnguard.config import ModelSettings, Settings
-from churnguard.deployment import deploy
 from churnguard.ingestion import ingest
 from churnguard.monitor import MonitorResult, run_once
-from churnguard.scoring import score
-from churnguard.training import train
+from churnguard.promotion import evaluate_and_promote
+from churnguard.registry import Registry
+from churnguard.training import train_candidate
 
 logger = logging.getLogger(__name__)
 
@@ -117,16 +116,23 @@ def simulate_batches(
 def _replay_row(month: dict, result: MonitorResult) -> dict:
     top_column, top_psi = next(iter(result.psi.items()), (None, None))
     reasons = (["F1 drop"] if result.performance_drop else []) + [f"PSI {c}" for c in result.drifted_columns]
+    gate = ""
+    if result.challenger_version is not None:
+        verdict = "promoted" if result.gate_reason.startswith("promoted") else "rejected"
+        gate = f"v{result.challenger_version} {verdict} (F1 {result.new_model_f1:.3f} vs {result.deployed_f1:.3f})"
     return {
         "month": month["month"],
         "shocked": month["shocked"],
         "outcome": result.outcome.name,
+        "champion": result.champion_version,
         "deployed_f1": result.deployed_f1,
         "batch_f1": result.batch_f1,
         "top_psi_column": top_column,
         "top_psi": top_psi,
         "reasons": "; ".join(reasons),
+        "challenger": result.challenger_version,
         "new_model_f1": result.new_model_f1,
+        "gate": gate,
     }
 
 
@@ -138,14 +144,15 @@ def replay(
     test_data: Path,
     f1_tolerance: float,
     psi_threshold: float,
+    promotion_tolerance: float = 0.03,
     model_settings: ModelSettings | None = None,
 ) -> pd.DataFrame:
     """
     Replay the monitoring loop over simulated months, in a separate workspace.
 
-    A first model is trained on reference_file and deployed in the workspace;
-    then each month's batch arrives in turn and the loop runs once. The real
-    models/production is never touched.
+    A first model is trained on reference_file and promoted in the workspace's
+    own registry; then each month's batch arrives in turn and the loop runs
+    once. The real registry (mlruns/) is never touched.
 
     Returns:
         One row per month (also saved as replay.csv in the workspace).
@@ -163,23 +170,23 @@ def replay(
         source_dir=workspace / "source",
         ingested_dir=workspace / "ingested",
         test_data=test_data,
-        model_dir=workspace / "latest",
-        production_dir=workspace / "production",
+        mlflow_dir=workspace / "mlruns",
+        reports_dir=workspace / "reports",
         f1_tolerance=f1_tolerance,
         psi_threshold=psi_threshold,
+        promotion_tolerance=promotion_tolerance,
         model=model_settings or ModelSettings(),
     )
     s.source_dir.mkdir()
     shutil.copy(reference_file, s.source_dir)
+    registry = Registry(s.mlflow_dir)
     ingest(s.source_dir, s.ingested_dir)
-    train(s.ingested_dir / MERGED_DATA, s.model_dir, model_settings)
-    score(s.model_dir, s.test_data, score_dir=s.model_dir)
-    deploy(s.model_dir, s.ingested_dir, s.production_dir)
+    evaluate_and_promote(registry, train_candidate(s, registry), s.test_data, s.promotion_tolerance)
 
     rows = []
     for month in manifest["files"]:
         shutil.copy(batches_dir / month["file"], s.source_dir)
-        rows.append(_replay_row(month, run_once(s)))
+        rows.append(_replay_row(month, run_once(s, registry)))
     timeline = pd.DataFrame(rows)
     timeline.to_csv(workspace / REPLAY_FILE, index=False)
     return timeline

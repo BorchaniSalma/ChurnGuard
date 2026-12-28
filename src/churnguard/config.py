@@ -72,11 +72,12 @@ class Settings(BaseSettings):
     test_data: Path = Path("data/test/testdata.csv")
     """Held-out data used to score models."""
 
-    model_dir: Path = Path("models/latest")
-    """Where a newly trained model and its score are written."""
+    mlflow_dir: Path = Path("mlruns")
+    """MLflow tracking database and artifacts: every trained model and its
+    metrics, with the champion and challenger aliases (see registry.py)."""
 
-    production_dir: Path = Path("models/production")
-    """The deployed model, its score and the files it was trained on."""
+    reports_dir: Path = Path("reports")
+    """Reports written on demand: confusion matrix, API answers, comparisons."""
 
     f1_tolerance: float = Field(0.05, ge=0, le=1)
     """Retrain when the deployed model's F1 on a new batch is more than this
@@ -88,6 +89,10 @@ class Settings(BaseSettings):
 
     model: ModelSettings = ModelSettings()
     """The model and its hyperparameters ([model] in churnguard.toml)."""
+
+    promotion_tolerance: float = Field(0.03, ge=0, le=1)
+    """Promote a challenger unless its test F1 is more than this below the
+    champion's (see promotion.py)."""
 
     api_url: str = "http://127.0.0.1:5000"
     """Base URL of the running API, used by `churnguard api-report`."""

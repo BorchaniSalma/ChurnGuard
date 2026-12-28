@@ -6,8 +6,8 @@
 source_dir = "data/source"
 ingested_dir = "data/ingested"
 test_data = "data/test/testdata.csv"
-model_dir = "models/latest"
-production_dir = "models/production"
+mlflow_dir = "mlruns"
+reports_dir = "reports"
 api_url = "http://127.0.0.1:5000"
 
 # When to retrain (see src/churnguard/drift.py):
@@ -15,6 +15,12 @@ api_url = "http://127.0.0.1:5000"
 f1_tolerance = 0.05
 # or a column of the batch has a Population Stability Index of at least psi_threshold.
 psi_threshold = 0.1
+
+# Promotion gate (see src/churnguard/promotion.py): a retrained model replaces
+# the champion unless its test F1 is more than this below the champion's.
+# 0.03 is two standard deviations of the F1 difference between two models that
+# differ only by their random seed (docs/decisions/0012-promotion-gate.md).
+promotion_tolerance = 0.03
 
 # The model and its hyperparameters (see ModelSettings in src/churnguard/config.py).
 # Chosen with `churnguard tune` (40 trials, 5-fold cross-validated PR-AUC 0.7069
