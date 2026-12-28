@@ -64,13 +64,14 @@ def ingest(source_dir: Path, output_dir: Path) -> list[str]:
     return ingested
 
 
-def find_new_files(source_dir: Path, ingested_record: Path) -> list[str]:
+def find_new_files(source_dir: Path, *records: Path) -> list[str]:
     """
-    List the CSV files in source_dir that are not in an ingested-files record.
+    List the CSV files in source_dir that are in none of the given records.
 
     Args:
         source_dir: Folder where new data files arrive.
-        ingested_record: ingestedfiles.txt of the deployed model.
+        records: File records, such as the deployed model's
+            ingestedfiles.txt and checkedfiles.txt.
 
     Returns:
         Sorted names of the new CSV files.
@@ -78,5 +79,5 @@ def find_new_files(source_dir: Path, ingested_record: Path) -> list[str]:
     source_dir = Path(source_dir)
     if not source_dir.is_dir():
         return []
-    already_ingested = read_ingested_record(ingested_record)
-    return sorted(p.name for p in source_dir.glob("*.csv") if p.name not in already_ingested)
+    seen = set().union(*(read_ingested_record(record) for record in records))
+    return sorted(p.name for p in source_dir.glob("*.csv") if p.name not in seen)

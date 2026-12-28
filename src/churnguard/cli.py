@@ -77,9 +77,19 @@ def deploy() -> None:
 @app.command()
 def monitor() -> None:
     """Run the monitoring loop once: check for new data and drift, retrain if needed."""
-    from churnguard.monitor import run_once
+    from churnguard.monitor import Outcome, run_once
 
-    typer.echo(run_once(get_settings()).value)
+    result = run_once(get_settings())
+    typer.echo(result.outcome.value)
+    if result.outcome is not Outcome.NO_NEW_DATA:
+        typer.echo(f"  new files: {', '.join(result.new_files)}")
+        typer.echo(
+            f"  F1 of the deployed model: {result.deployed_f1:.3f} on test data, {result.batch_f1:.3f} on new data"
+        )
+        top = ", ".join(f"{column} {value:.3f}" for column, value in list(result.psi.items())[:3])
+        typer.echo(f"  highest PSI: {top}")
+    if result.new_model_f1 is not None:
+        typer.echo(f"  F1 of the new model on test data: {result.new_model_f1:.3f}")
 
 
 @app.command()
