@@ -53,7 +53,7 @@ Each step is a module of the `churnguard` package and a sub-command of the `chur
 | Report | `churnguard report` | `reporting.py` | `reports/confusion_matrix.png` (champion on test data) |
 | Bootstrap | `churnguard bootstrap` | `cli.py` | ingest, train and promote a first model, only if there is no champion |
 | Diagnose | `churnguard diagnose` | `diagnostics.py` | missing-data %, step timings, outdated packages; saved to `reports/diagnostics.json`, which the API serves |
-| Monitor | `churnguard monitor` | `monitor.py`, `drift.py` | runs the loop above once |
+| Monitor | `churnguard monitor` | `monitor.py`, `drift.py`, `reports.py` | runs the loop above once; with new data, writes a monitoring report in `reports/monitoring/` |
 | Schedule | `churnguard schedule` | `flows.py` | runs the loop and the diagnostics as Prefect flows, every 10 minutes and every hour |
 | Simulate | `churnguard simulate` | `simulation.py` | monthly batches in `data/simulated/`, with an optional made-up shock |
 | Replay | `churnguard replay` | `simulation.py` | runs the loop month by month in `runs/replay/` and prints the timeline |
@@ -91,6 +91,7 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 - **Drift detection, two signals:**
   - *performance drift:* the deployed model's F1 on the new files is more than `f1_tolerance` (0.05) below its F1 on the test data;
   - *data drift:* a column of the new files has a Population Stability Index of at least `psi_threshold` (0.1) against the profile of the model's training data. PSI needs no labels, so it can warn before anyone knows which customers left.
+- **Monitoring reports (Evidently):** whenever the loop finds new data, it writes a folder in `reports/monitoring/` with Evidently's data drift report (the new files against the champion's training data, column by column), its classification report (the champion on the new files against the test data) and a JSON summary with both, the PSI of each column and the loop's decision. The Prefect UI shows the summary as a table with each run, and the API serves the latest at `/monitoring`. Evidently's tests are reported, not acted on: on 40 simulated months without a shock, its default tests flagged a column in 6, PSI in none.
 - **Simulation and replay:** simulated monthly batches with a made-up economic shock, and a replay that shows month by month what the loop decides and why.
 - **Model:** gradient boosting (scikit-learn's `HistGradientBoostingClassifier`) with hyperparameters tuned by Optuna, and a decision threshold chosen by cross-validation to maximise F1. `churnguard compare` reproduces the comparison with the other candidates, and `churnguard tune` the search.
 - **Model registry (MLflow):** every trained model is a version of the `churnguard` model, with its hyperparameters, cross-validated and test metrics, confusion matrix, the profile of its training data, the files it was trained on and a hash of the data. Two aliases mark what each version is for: `champion` (in production) and `challenger` (waiting for the gate). Everything stays local (a SQLite file), and MLflow's usage telemetry is turned off.
@@ -113,7 +114,7 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 - **Docker image:** one image runs every command (serving by default), built in two stages from `uv.lock`, without build tools, as a non-root user, with a health check. CI builds it and trains, promotes and serves a model in containers on every pull request.
 - **Orchestration with Prefect:** the monitoring loop and the diagnostics are Prefect flows, run every 10 minutes and every hour. Each step is a task, so the Prefect UI shows every run, how long each step took, its logs and what failed; the steps that talk to the registry are retried. The monitoring flow and `churnguard monitor` run the same step functions, so they always decide the same way.
 - **Whole platform in one command:** `docker compose up` starts an MLflow server (registry and model files, shared by every container), a Prefect server, the API and the scheduler, and trains a first model if there is none. CI starts it, drops a month of shock data, runs the monitoring flow and checks that a challenger was trained.
-- **No usage data sent:** MLflow and Prefect telemetry are turned off, in the package and in the image.
+- **No usage data sent:** MLflow, Prefect and Evidently telemetry are turned off, in the package and in the image.
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
 
@@ -123,6 +124,7 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 |---|---|
 | Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
+| Monitoring | Evidently (data drift and classification reports), PSI |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
 | API | FastAPI, pydantic, uvicorn |
 | Packaging | Docker (multi-stage, non-root, health check) |
@@ -159,24 +161,26 @@ LightGBM, tried separately, scored the same as scikit-learn's gradient boosting 
 
 `churnguard simulate && churnguard replay` with the default settings: a first model trained on `data/reference/train1.csv`, then 12 simulated months of 600 customers, with a made-up economic shock in Germany from July:
 
-| Month | Shock | F1 on new data | Highest PSI | Decision |
-|---|---|---|---|---|
-| 2025-01 | | 0.656 | EstimatedSalary 0.015 | kept |
-| 2025-02 | | 0.608 | Age 0.048 | kept |
-| 2025-03 | | 0.623 | CreditScore 0.019 | kept |
-| 2025-04 | | 0.656 | Tenure 0.020 | kept |
-| 2025-05 | | 0.622 | CreditScore 0.016 | kept |
-| 2025-06 | | 0.667 | Balance 0.029 | kept |
-| 2025-07 | yes | 0.597 | **Balance 0.158** | PSI Balance: v2 promoted (F1 on new customers 0.667 vs 0.638) |
-| 2025-08 | yes | 0.599 | Balance 0.196 | PSI Balance: v3 promoted (F1 on new customers 0.632 vs 0.603) |
-| 2025-09 | yes | 0.643 | Balance 0.127 | PSI Balance: v4 promoted (F1 on new customers 0.628 vs 0.588) |
-| 2025-10 | yes | 0.684 | Balance 0.149 | PSI Balance: v5 promoted (F1 on new customers 0.670 vs 0.674) |
-| 2025-11 | yes | 0.694 | Balance 0.143 | PSI Balance: v6 promoted (F1 on new customers 0.713 vs 0.686) |
-| 2025-12 | yes | 0.625 | Balance 0.091 | kept |
+| Month | Shock | F1 on new data | Highest PSI | Evidently flags (reported only) | Decision |
+|---|---|---|---|---|---|
+| 2025-01 | | 0.656 | EstimatedSalary 0.015 | | kept |
+| 2025-02 | | 0.608 | Age 0.048 | Age 0.105 | kept |
+| 2025-03 | | 0.623 | CreditScore 0.019 | | kept |
+| 2025-04 | | 0.656 | Tenure 0.020 | | kept |
+| 2025-05 | | 0.622 | CreditScore 0.016 | | kept |
+| 2025-06 | | 0.667 | Balance 0.029 | | kept |
+| 2025-07 | yes | 0.597 | **Balance 0.158** | Balance 0.227, EstimatedSalary 0.155 | PSI Balance: v2 promoted (F1 on new customers 0.667 vs 0.638) |
+| 2025-08 | yes | 0.599 | Balance 0.196 | Balance 0.193 | PSI Balance: v3 promoted (F1 on new customers 0.632 vs 0.603) |
+| 2025-09 | yes | 0.643 | Balance 0.127 | Balance 0.155 | PSI Balance: v4 promoted (F1 on new customers 0.628 vs 0.588) |
+| 2025-10 | yes | 0.684 | Balance 0.149 | Balance 0.170 | PSI Balance: v5 promoted (F1 on new customers 0.670 vs 0.674) |
+| 2025-11 | yes | 0.694 | Balance 0.143 | Balance 0.155 | PSI Balance: v6 promoted (F1 on new customers 0.713 vs 0.686) |
+| 2025-12 | yes | 0.625 | Balance 0.091 | Balance 0.133 | kept |
 
 PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The gate compares each challenger with the champion on 300 new customers held out from its training (shown above) and on the test data, where the two differ by less than 0.03. A challenger trained on bad data is rejected (see `tests/test_monitor.py`, where the labels of a batch are inverted: on the new customers, inverted too, the challenger looks better, and the test data is what catches it). The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
 
 With the v1 model, the F1 check raised two false alarms in the six months before the shock: its F1 on 600 customers was mostly noise.
+
+Evidently's tests (normed Wasserstein distance for numbers, Jensen-Shannon for categories, threshold 0.1) see the same shock in Balance, and two columns the shock does not touch: Age in February and EstimatedSalary in July. Neither measure flags the shock's other changes, though one matters: in July the share of customers who left rises from 20.3% (the reference data) to 27.7%, and the share of active ones falls from 51.7% to 45.0%, yet PSI scores them 0.030 and 0.018, and Evidently 0.061 and 0.048, all below 0.1. A threshold set for the features misses a change of the target that a business would notice at once (see the roadmap's known limitations). Each month's reports are in `runs/replay/reports/monitoring/`.
 
 ## How to run
 
@@ -309,6 +313,7 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 | GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
 | GET | `/summarystats` | Mean, median and standard deviation of each feature of the ingested data |
 | GET | `/diagnostics` | The latest diagnostics report (missing-data %, step timings, outdated packages); 404 before the first one |
+| GET | `/monitoring` | The summary of the latest monitoring report (drift of each column by PSI and by Evidently, quality, the loop's decision); 404 before the first one |
 
 A customer has the ten model features, with the column names of the data files. Each is checked against the data contract's ranges and categories, and a misspelt or extra field is an error: the answer is a 422 naming every bad field. With no champion yet, the model endpoints answer 503 with the commands to run.
 
@@ -348,6 +353,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── simulation.py        Simulated months with a made-up shock, and the replay
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
+│   ├── reports.py           Monitoring reports (Evidently) and their summary
 │   ├── api.py               FastAPI service
 │   ├── schemas.py           API requests and answers (pydantic), from the data contract
 │   └── api_client.py        Calls every endpoint and saves the responses

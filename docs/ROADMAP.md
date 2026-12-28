@@ -28,8 +28,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 
 | # | Step | Status |
 |---|---|---|
-| 7 | **Judge on new customers:** when the loop retrains, part of the new customers is held out, and the gate compares challenger and champion on them as well as on the test data; recency weighting measured and not adopted | In review ([note](steps/07-judge-on-new-customers.md)) |
-| 8 | **Drift and quality reports:** Evidently reports on top of the PSI check, kept for every run | Planned |
+| 7 | **Judge on new customers:** when the loop retrains, part of the new customers is held out, and the gate compares challenger and champion on them as well as on the test data; recency weighting measured and not adopted | Done ([note](steps/07-judge-on-new-customers.md)) |
+| 8 | **Drift and quality reports:** for every run with new data, Evidently's data drift and classification reports and a JSON summary with the PSI and the decision, shown in the Prefect UI and served by the API; PSI stays the trigger | In review ([note](steps/08-drift-reports.md)) |
 | 9 | **Metrics and dashboard:** Prometheus metrics from the API and the flows, a Grafana dashboard with alerts | Planned |
 | 10 | **Fairness in the gate:** F1 and recall by gender and country, on the test data and the new customers; a challenger that is unfair to a group is rejected | Planned |
 | 11 | **Explanations:** SHAP values for each prediction, served by the API | Planned |
@@ -62,8 +62,11 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | ~~After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. The promotion gate compares models on this same data, so it cannot yet tell whether a challenger is better on the new population.~~ | Done in step 7: the gate also compares them on new customers held out from training |
 | The gate compares a challenger with the current champion, so small losses on the test data could add up over successive promotions. In the replays they have not (the first champion's test F1 is 0.626; after a year, 0.613 to 0.633), but nothing prevents it. | A floor relative to the first champion |
 | The test data is never refreshed: after a lasting change, it describes customers who are no longer there. | With the month of each customer kept at ingestion |
+| A rise of churn is not flagged as drift: in the shocked month, the share of customers who left goes from 20.3% to 27.7%, which gives a PSI of 0.03 (and 0.06 for Evidently), far below the 0.1 set for the features. The F1 check is the only signal on the target. | A separate check on the share of leavers, with its own threshold |
+| pandas is held at 2.3: Evidently 0.7.23, its newest release, does not import with pandas 3 (it uses a function pandas removed). Dependabot skips pandas 3. | Back to pandas 3 when Evidently supports it |
+| Monitoring reports are kept for ever, about 7.6 MB for each run with new data (the HTML pages hold their charts' code). | A retention setting when it matters |
 | ~~The registry is a local SQLite file, used by one machine. Several services sharing it need an MLflow server. Because MLflow records absolute paths, a registry written on the host cannot be read in a container.~~ | Done in step 6: an MLflow server stores the files, and every container and the host can use it |
-| The Docker image is about 1.5 GB, most of it MLflow's dependencies (pyarrow alone is 170 MB) and, since step 6, Prefect. One image runs the servers too, which need the full packages, so `mlflow-skinny` would not help yet. | Separate server and client images, when image size matters (pulls in a cluster) |
+| The Docker image is about 2 GB, most of it MLflow's dependencies (pyarrow alone is 170 MB), Prefect since step 6 and Evidently since step 8 (plotly alone is 95 MB). One image runs the servers too, which need the full packages, so `mlflow-skinny` would not help yet. | Separate server and client images, when image size matters (pulls in a cluster) |
 | ~~`/diagnostics` times a training run inside the request: a few seconds of CPU on a GET.~~ | Done in step 6: a scheduled flow writes the report, the API serves it |
 | With Python 3.12, Prefect 3.9.9's server cannot compute the dates of a cron schedule (it mixes pendulum and zoneinfo time zones), so the flows use interval schedules. | Cron again after a Prefect fix or with Python 3.13 |
 | Both servers keep their state in SQLite files on Docker volumes: right for one machine, not for several replicas. | PostgreSQL and object storage (S3) when deployed |
