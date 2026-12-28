@@ -38,3 +38,22 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: churnguard:dev
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Train, promote and serve a model in containers
+        run: scripts/docker-smoke-test.sh churnguard:dev
