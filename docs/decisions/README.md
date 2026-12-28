@@ -24,3 +24,4 @@ edited after it is merged; a new record replaces it instead.
 | [0015](0015-docker-image.md) | One Docker image for every command, built from the lock file | 5 |
 | [0016](0016-prefect-orchestration.md) | Orchestrate the loop with Prefect flows instead of cron | 6 |
 | [0017](0017-mlflow-server-and-compose.md) | Run the platform with docker compose, around an MLflow server | 6 |
+| [0018](0018-judge-on-new-customers.md) | Judge challengers on new customers held out from training | 7 |

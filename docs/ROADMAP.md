@@ -22,15 +22,20 @@ choices are in [decisions/](decisions/), and each step has a short note in
 | 3 | **Better model:** candidates compared with cross-validation, gradient boosting tuned with Optuna, a decision threshold chosen for F1; recall on the test data from 0.069 to 0.685 | Done ([note](steps/03-better-model.md)) |
 | 4 | **Model registry:** MLflow tracking and registry with champion and challenger aliases, lineage of every model, a promotion gate so a worse model is never deployed, skops instead of pickle | Done ([note](steps/04-model-registry.md)) |
 | 5 | **Serving:** FastAPI with JSON requests validated against the data contract, health and readiness checks, a non-root Docker image built from the lock file and checked in CI | Done ([note](steps/05-fastapi-docker.md)) |
-| 6 | **Orchestration:** the loop and the diagnostics as Prefect flows instead of cron, an MLflow server shared by every container, and `docker compose up` for the whole platform, checked end to end in CI | In review ([note](steps/06-orchestration.md)) |
+| 6 | **Orchestration:** the loop and the diagnostics as Prefect flows instead of cron, an MLflow server shared by every container, and `docker compose up` for the whole platform, checked end to end in CI | Done ([note](steps/06-orchestration.md)) |
 
 ## Phase 2: monitoring and responsible ML
 
-- Drift and model-quality reports with Evidently, on top of the PSI check from step 2.
-- Prometheus metrics and a Grafana dashboard with alerts.
-- Fairness checks by gender and country, as part of the promotion gate.
-- SHAP explanations for each prediction.
-- A CI gate: a pull request fails if model quality drops.
+| # | Step | Status |
+|---|---|---|
+| 7 | **Judge on new customers:** when the loop retrains, part of the new customers is held out, and the gate compares challenger and champion on them as well as on the test data; recency weighting measured and not adopted | In review ([note](steps/07-judge-on-new-customers.md)) |
+| 8 | **Drift and quality reports:** Evidently reports on top of the PSI check, kept for every run | Planned |
+| 9 | **Metrics and dashboard:** Prometheus metrics from the API and the flows, a Grafana dashboard with alerts | Planned |
+| 10 | **Fairness in the gate:** F1 and recall by gender and country, on the test data and the new customers; a challenger that is unfair to a group is rejected | Planned |
+| 11 | **Explanations:** SHAP values for each prediction, served by the API | Planned |
+| 12 | **CI gate:** a pull request fails if it lowers model quality | Planned |
+
+Step 7 comes first because the gate is what every later step relies on: the fairness checks join it, and the CI gate reuses it.
 
 ## Phase 3: the AI-engineer layer and showcase
 
@@ -53,8 +58,10 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | ~~The model is weak: it finds 27 of the 393 customers who left (recall 0.069), and its F1 on a month of customers is mostly noise (two false alarms in the replay).~~ | Done in step 3: 269 of 393, no false alarms in the replay |
 | The decision threshold maximises F1, which weighs a missed leaver and a false alarm the same. With the real cost of a retention offer and of a lost customer, it should minimise the cost instead. | When real costs are known (a setting) |
 | ~~`/prediction` reads a CSV file on the server from a path in the request.~~ | Done in step 5: `/predict` takes validated JSON |
-| Retraining uses all the data ever received, with the same weight; after a lasting change, recent months should count more. | Phase 2, with the rolling evaluation set: both need the month of each customer, which ingestion does not keep yet (moved from step 6, which became about running the platform) |
-| After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. The promotion gate compares models on this same data, so it cannot yet tell whether a challenger is better on the new population. | Phase 2 (rolling evaluation set) |
+| ~~Retraining uses all the data ever received, with the same weight; after a lasting change, recent months should count more.~~ | Measured in step 7 and not adopted: weighting recent months (half-life of 1 or 3 months, or the last 6 months only) did no better on the shocked customers, within noise, and worse on the others |
+| ~~After a shock, new models are still scored on the pre-shock test data, so their F1 says little about the new population. The promotion gate compares models on this same data, so it cannot yet tell whether a challenger is better on the new population.~~ | Done in step 7: the gate also compares them on new customers held out from training |
+| The gate compares a challenger with the current champion, so small losses on the test data could add up over successive promotions. In the replays they have not (the first champion's test F1 is 0.626; after a year, 0.613 to 0.633), but nothing prevents it. | A floor relative to the first champion |
+| The test data is never refreshed: after a lasting change, it describes customers who are no longer there. | With the month of each customer kept at ingestion |
 | ~~The registry is a local SQLite file, used by one machine. Several services sharing it need an MLflow server. Because MLflow records absolute paths, a registry written on the host cannot be read in a container.~~ | Done in step 6: an MLflow server stores the files, and every container and the host can use it |
 | The Docker image is about 1.5 GB, most of it MLflow's dependencies (pyarrow alone is 170 MB) and, since step 6, Prefect. One image runs the servers too, which need the full packages, so `mlflow-skinny` would not help yet. | Separate server and client images, when image size matters (pulls in a cluster) |
 | ~~`/diagnostics` times a training run inside the request: a few seconds of CPU on a GET.~~ | Done in step 6: a scheduled flow writes the report, the API serves it |
