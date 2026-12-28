@@ -1,10 +1,10 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Diagnostics (latency, data integrity, dependency staleness) and predictions are served through an API, and a cron job runs the loop.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. `docker compose up` starts the whole platform: MLflow server, Prefect server, API and scheduler.
 
-[![CI](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/ci.yml)
-[![Secret scan](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/Risk-Assessment-System/actions/workflows/gitleaks.yml)
-[![codecov](https://codecov.io/gh/BorchaniSalma/Risk-Assessment-System/branch/master/graph/badge.svg)](https://codecov.io/gh/BorchaniSalma/Risk-Assessment-System)
+[![CI](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml)
+[![Secret scan](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml)
+[![codecov](https://codecov.io/gh/BorchaniSalma/ChurnGuard/branch/master/graph/badge.svg)](https://codecov.io/gh/BorchaniSalma/ChurnGuard)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -17,19 +17,20 @@ The model predicts customer churn (`Exited`) from bank-customer data with gradie
 ## Contents
 
 1. [Lifecycle](#lifecycle)
-2. [Features](#features)
-3. [Tech stack](#tech-stack)
-4. [Results](#results)
-5. [How to run](#how-to-run)
-6. [API](#api)
-7. [Project structure](#project-structure)
-8. [Roadmap](#roadmap)
+2. [Architecture](#architecture)
+3. [Features](#features)
+4. [Tech stack](#tech-stack)
+5. [Results](#results)
+6. [How to run](#how-to-run)
+7. [API](#api)
+8. [Project structure](#project-structure)
+9. [Roadmap](#roadmap)
 
 ## Lifecycle
 
 ```mermaid
 flowchart LR
-    cron([cron, every 10 min]) --> check{New CSV files<br/>in data/source/?}
+    cron([Prefect, every 10 min]) --> check{New CSV files<br/>in data/source/?}
     check -- no --> stop1([stop])
     check -- yes --> ingest[Ingest<br/>check the data contract,<br/>merge, deduplicate, encode]
     ingest --> drift{Drift on the new files?<br/>F1 drop beyond tolerance<br/>or PSI of a column ≥ 0.1}
@@ -45,16 +46,42 @@ Each step is a module of the `churnguard` package and a sub-command of the `chur
 | Step | Command | Module | Output |
 |---|---|---|---|
 | Ingest | `churnguard ingest` | `ingestion.py`, `contract.py` | `data/ingested/finaldata.csv`, `data/ingested/ingestedfiles.txt` |
-| Train | `churnguard train` | `training.py`, `registry.py` | a new model version in the MLflow registry (`mlruns/`), with the `challenger` alias |
+| Train | `churnguard train` | `training.py`, `registry.py` | a new model version in the MLflow registry (`mlruns/`, or the server of `tracking_uri`), with the `challenger` alias |
 | Promote | `churnguard promote` | `promotion.py` | moves the `champion` alias to the challenger if the promotion gate allows it |
 | List models | `churnguard models` | `registry.py` | every version, its aliases, test F1 and gate decision |
 | Report | `churnguard report` | `reporting.py` | `reports/confusion_matrix.png` (champion on test data) |
-| Diagnose | `churnguard diagnose` | `diagnostics.py` | summary statistics, missing-data %, step timings, outdated packages |
-| Orchestrate | `churnguard monitor` | `monitor.py`, `drift.py` | runs the loop above once |
+| Bootstrap | `churnguard bootstrap` | `cli.py` | ingest, train and promote a first model, only if there is no champion |
+| Diagnose | `churnguard diagnose` | `diagnostics.py` | missing-data %, step timings, outdated packages; saved to `reports/diagnostics.json`, which the API serves |
+| Monitor | `churnguard monitor` | `monitor.py`, `drift.py` | runs the loop above once |
+| Schedule | `churnguard schedule` | `flows.py` | runs the loop and the diagnostics as Prefect flows, every 10 minutes and every hour |
 | Simulate | `churnguard simulate` | `simulation.py` | monthly batches in `data/simulated/`, with an optional made-up shock |
 | Replay | `churnguard replay` | `simulation.py` | runs the loop month by month in `runs/replay/` and prints the timeline |
 
 The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can be overridden with an environment variable such as `CHURNGUARD_SOURCE_DIR` (see [`config.py`](src/churnguard/config.py)).
+
+## Architecture
+
+`docker compose up` runs five services from the same image, so clients and servers always share the same MLflow and Prefect versions:
+
+```mermaid
+flowchart LR
+    data[(data/source/<br/>new CSV files)] --> scheduler
+    subgraph compose [docker compose]
+        prefect[Prefect server<br/>schedules, runs, logs<br/>:4200]
+        scheduler[scheduler<br/>monitoring flow every 10 min<br/>diagnostics flow every hour]
+        mlflow[MLflow server<br/>runs, registry, model files<br/>:5000]
+        api[API<br/>FastAPI :8000]
+        bootstrap[bootstrap<br/>first model, once]
+    end
+    prefect -- runs due --> scheduler
+    scheduler -- states and logs --> prefect
+    scheduler -- challengers, promotion --> mlflow
+    bootstrap -- version 1 --> mlflow
+    api -- champion alias --> mlflow
+    client([client]) -- POST /predict --> api
+```
+
+The registry and the Prefect database are Docker volumes; `data/` and `reports/` are this folder's. Ports are published on this machine only.
 
 ## Features
 
@@ -72,11 +99,16 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 - **Diagnostics:**
   - how long the ingestion and training steps take (measured in a temporary folder, so it never replaces the model);
   - summary statistics and the share of missing values per column;
-  - outdated dependencies.
+  - outdated dependencies ("unknown" when they cannot be checked, never an empty list that would read as "up to date").
+
+  They run on a schedule (or `churnguard diagnose`), and the API serves the latest report: a request never waits for a training run.
 - **Command line:** one `churnguard` command for every step, built with Typer.
 - **Typed settings:** validated with pydantic-settings; a typo in the settings file is an error, not a silent default.
-- **Flask API** for predictions, the champion's score and version, summary statistics and diagnostics. It checks the champion alias on each request, so a promoted model is served without a restart.
-- **Scheduling** with cron ([`cronjob.txt`](cronjob.txt)).
+- **FastAPI service:** customers are sent as JSON and checked against the same ranges and categories as the data contract, with an error naming each bad field. It answers with each customer's churn probability and decision, and the model version that answered. It checks the champion alias on each request, so a promoted model is served without a restart. Interactive documentation at `/docs`; `/health` and `/ready` for container orchestrators.
+- **Docker image:** one image runs every command (serving by default), built in two stages from `uv.lock`, without build tools, as a non-root user, with a health check. CI builds it and trains, promotes and serves a model in containers on every pull request.
+- **Orchestration with Prefect:** the monitoring loop and the diagnostics are Prefect flows, run every 10 minutes and every hour. Each step is a task, so the Prefect UI shows every run, how long each step took, its logs and what failed; the steps that talk to the registry are retried. The monitoring flow and `churnguard monitor` run the same step functions, so they always decide the same way.
+- **Whole platform in one command:** `docker compose up` starts an MLflow server (registry and model files, shared by every container), a Prefect server, the API and the scheduler, and trains a first model if there is none. CI starts it, drops a month of shock data, runs the monitoring flow and checks that a challenger was trained.
+- **No usage data sent:** MLflow and Prefect telemetry are turned off, in the package and in the image.
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
 
@@ -87,9 +119,10 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 | Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
-| API | Flask, gunicorn |
+| API | FastAPI, pydantic, uvicorn |
+| Packaging | Docker (multi-stage, non-root, health check) |
 | Reporting | matplotlib, seaborn |
-| Scheduling | cron |
+| Orchestration | Prefect (flows, tasks, retries, schedules), docker compose |
 | Quality | uv, ruff, pre-commit, pytest + coverage (in parallel with pytest-xdist), Codecov, gitleaks, Dependabot, GitHub Actions |
 
 ## Results
@@ -142,13 +175,30 @@ With the v1 model, the F1 check raised two false alarms in the six months before
 
 ## How to run
 
-**Requirements:** Python 3.12 and a Unix-like system for cron (Linux, macOS or WSL).
+### Quick start: the whole platform
+
+Requirements: Docker with Compose.
+
+```bash
+git clone https://github.com/BorchaniSalma/ChurnGuard.git
+cd ChurnGuard
+cp data/reference/*.csv data/source/   # the data the first model is trained on
+docker compose up --build              # Ctrl+C to stop; add -d to run in the background
+```
+
+Then open the API at http://localhost:8000/docs, MLflow at http://localhost:5000 and Prefect at http://localhost:4200. To watch the loop react, drop new data into `data/source/` (for example a month from `churnguard simulate`) and run the `monitor` deployment from the Prefect UI, or wait up to 10 minutes.
+
+The containers write to `data/` and `reports/` as user 1000. If `id -u` says otherwise, run `export CHURNGUARD_UID=$(id -u) CHURNGUARD_GID=$(id -g)` first. `docker compose down` stops everything and keeps the registry; `docker compose down -v` deletes it too. [`scripts/compose-smoke-test.sh`](scripts/compose-smoke-test.sh) runs the whole scenario in temporary folders and is what CI runs.
+
+### Or step by step, without Docker
+
+Requirements: Python 3.12.
 
 ### 1. Install
 
 ```bash
-git clone https://github.com/BorchaniSalma/Risk-Assessment-System.git
-cd Risk-Assessment-System
+git clone https://github.com/BorchaniSalma/ChurnGuard.git
+cd ChurnGuard
 uv sync                          # creates .venv from uv.lock (installs Python 3.12 if needed)
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pre-commit install               # ruff, uv-lock and gitleaks before each commit
@@ -158,7 +208,7 @@ churnguard --help                # lists every command
 
 Without activating the environment, prefix commands with `uv run` (for example `uv run churnguard --help`).
 
-No uv? `pip install -r requirements.txt -e . pytest` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
+No uv? `pip install -r requirements.txt -e . pytest pytest-xdist` also works: `requirements.txt` is exported from `uv.lock`. You can also open the folder in VS Code and choose **Reopen in Container**.
 
 ### 2. Train and promote a first model
 
@@ -171,7 +221,7 @@ churnguard train         # -> version 1 in the registry, as the challenger
 churnguard promote       # -> the gate: with no champion yet, version 1 becomes champion
 churnguard models        # every version, its aliases, test F1 and gate decision
 churnguard report        # -> reports/confusion_matrix.png
-churnguard diagnose      # prints the diagnostics as JSON
+churnguard diagnose      # prints the diagnostics and saves them for the API
 ```
 
 To browse the runs, metrics, charts and versions in MLflow's web interface:
@@ -192,11 +242,9 @@ churnguard tune          # Optuna search; prints a [model] table for churnguard.
 ### 3. Start the API
 
 ```bash
-churnguard serve         # http://localhost:5000
+churnguard serve         # http://127.0.0.1:8000, documentation at /docs
 churnguard api-report    # in a second terminal; writes reports/apireturns.txt
 ```
-
-In production, run it with gunicorn instead: `gunicorn "churnguard.api:create_app()"`.
 
 ### 4. Run the monitoring loop
 
@@ -218,27 +266,56 @@ churnguard simulate --scenario none   # the same months without the shock
 
 The replay works in its own folder, with its own registry, and never touches `mlruns/`.
 
-### 5. Schedule it with cron
+### 5. Run it on a schedule with Prefect
 
-1. In [`cronjob.txt`](cronjob.txt), replace `/path/to/Risk-Assessment-System` with the absolute path of your clone.
-2. Run `crontab -e` and paste the line.
-3. The loop then runs every 10 minutes and appends its output to `monitor.log`.
+```bash
+# terminal 1: the Prefect server and its UI (http://127.0.0.1:4200), without usage data
+PREFECT_SERVER_ANALYTICS_ENABLED=false prefect server start
+# terminal 2: the monitoring flow every 10 minutes, the diagnostics every hour
+PREFECT_API_URL=http://127.0.0.1:4200/api churnguard schedule
+```
+
+The intervals are `monitor_every_minutes` and `diagnostics_every_minutes` in `churnguard.toml`.
+
+### A single container
+
+Without compose, one image runs any `churnguard` command; without a command, it serves the API. The data and a file registry are mounted into the container:
+
+```bash
+docker build -t churnguard .
+mkdir -p mlruns && cp data/reference/*.csv data/source/
+run="docker run --rm --user $(id -u):$(id -g) -v $PWD/data:/app/data -v $PWD/mlruns:/app/mlruns churnguard"
+$run ingest && $run train && $run promote
+docker run -d --name churnguard -p 8000:8000 --user $(id -u):$(id -g) \
+    -v $PWD/data:/app/data -v $PWD/mlruns:/app/mlruns churnguard
+```
+
+`--user` lets the container write to your folders. With a file registry, use the image for every command or none: MLflow stores absolute paths, so a registry written outside the container (in `/home/you/...`) cannot be read inside it (in `/app/...`). With compose, or any MLflow server (`CHURNGUARD_TRACKING_URI=http://...`), this limit does not apply: the server stores the files. [`scripts/docker-smoke-test.sh`](scripts/docker-smoke-test.sh) runs this in a temporary folder.
 
 ## API
 
+Interactive documentation, generated from the code, at http://127.0.0.1:8000/docs.
+
 | Method | Endpoint | Returns |
 |---|---|---|
-| POST | `/prediction` with `{"file_name": "data/test/testdata.csv"}` | Predictions of the champion for that file |
-| GET | `/scoring` | F1 score of the champion on the test data, and its version |
-| GET | `/summarystats` | Mean, median and standard deviation of each numeric column |
-| GET | `/diagnostics` | Missing-data %, step timings and outdated packages |
+| POST | `/predict` with `{"customers": [...]}` (1 to 1,000) | Each customer's churn probability and decision, the threshold and the model version |
+| GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
+| GET | `/health` | 200 while the process is up |
+| GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
+| GET | `/summarystats` | Mean, median and standard deviation of each feature of the ingested data |
+| GET | `/diagnostics` | The latest diagnostics report (missing-data %, step timings, outdated packages); 404 before the first one |
 
-`/diagnostics` times ingestion and training in a temporary folder, without registering the model, so it takes a few seconds but changes nothing. With no champion yet, every model endpoint answers 503 with the commands to run.
+A customer has the ten model features, with the column names of the data files. Each is checked against the data contract's ranges and categories, and a misspelt or extra field is an error: the answer is a 422 naming every bad field. With no champion yet, the model endpoints answer 503 with the commands to run.
 
 ```bash
-curl -X POST -H "Content-Type: application/json" \
-     -d '{"file_name": "data/test/testdata.csv"}' localhost:5000/prediction
-curl localhost:5000/scoring
+curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
+  "customers": [{"CreditScore": 619, "Geography": "Germany", "Gender": "Female", "Age": 58,
+                 "Tenure": 2, "Balance": 120000, "NumOfProducts": 3, "HasCrCard": 1,
+                 "IsActiveMember": 0, "EstimatedSalary": 101348.88}]}'
+```
+
+```json
+{"model_version": 1, "threshold": 0.3012, "predictions": [{"churn_probability": 0.96, "will_churn": true}]}
 ```
 
 ## Project structure
@@ -261,13 +338,17 @@ curl localhost:5000/scoring
 │   ├── promotion.py         The promotion gate
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
+│   ├── flows.py             The loop and the diagnostics as Prefect flows, and their schedules
 │   ├── simulation.py        Simulated months with a made-up shock, and the replay
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
-│   ├── api.py               Flask API
+│   ├── api.py               FastAPI service
+│   ├── schemas.py           API requests and answers (pydantic), from the data contract
 │   └── api_client.py        Calls every endpoint and saves the responses
 ├── docs/                    Roadmap, design decisions and step notes
-├── cronjob.txt              Cron schedule
+├── compose.yaml             The whole platform: MLflow, Prefect, bootstrap, API, scheduler
+├── Dockerfile               The image: every command and both servers
+├── scripts/                 Smoke tests of the image and of the whole platform (run in CI)
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
 │   ├── test/                Held-out test data for scoring
@@ -282,7 +363,7 @@ curl localhost:5000/scoring
 
 ## Roadmap
 
-ChurnGuard is being rebuilt step by step into a production-style ML platform: FastAPI and Docker, Prefect orchestration, drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
+ChurnGuard is being rebuilt step by step into a production-style ML platform. Phase 1 (the production core) is complete; next come drift reports and dashboards, fairness checks, SHAP explanations and an LLM assistant. See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan and its progress, and [docs/decisions/](docs/decisions/) for why each choice was made.
 
 ## License
 

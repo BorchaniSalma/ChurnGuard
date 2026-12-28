@@ -8,7 +8,7 @@ ingested_dir = "data/ingested"
 test_data = "data/test/testdata.csv"
 mlflow_dir = "mlruns"
 reports_dir = "reports"
-api_url = "http://127.0.0.1:5000"
+api_url = "http://127.0.0.1:8000"
 
 # When to retrain (see src/churnguard/drift.py):
 # the deployed model's F1 on a new batch is more than f1_tolerance below its test F1,

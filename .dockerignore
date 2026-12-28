@@ -1,0 +1,17 @@
+# Only pyproject.toml, uv.lock, README.md, src/ and churnguard.toml are needed.
+# Data and the registry are mounted at run time, never built into the image.
+.git
+.github
+.devcontainer
+.dvc
+.venv
+**/__pycache__
+.*_cache
+.coverage*
+data
+mlruns
+reports
+runs
+docs
+tests
+*.log

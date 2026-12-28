@@ -12,7 +12,7 @@ if "PYTEST_XDIST_WORKER" in os.environ:
 import pandas as pd
 import pytest
 
-from churnguard.config import ModelSettings, Settings
+from churnguard.config import ModelSettings, Settings, get_settings
 from churnguard.ingestion import ingest
 from churnguard.promotion import evaluate_and_promote
 from churnguard.registry import Registry
@@ -57,7 +57,7 @@ def workspace(tmp_path) -> Settings:
 @pytest.fixture
 def registry(workspace) -> Registry:
     """The workspace's own, empty MLflow registry."""
-    return Registry(workspace.mlflow_dir)
+    return Registry.local(workspace.mlflow_dir)
 
 
 @pytest.fixture
@@ -67,3 +67,16 @@ def deployed(workspace, registry) -> Settings:
     version = train_candidate(workspace, registry)
     assert evaluate_and_promote(registry, version, workspace.test_data, workspace.promotion_tolerance).promote
     return workspace
+
+
+@pytest.fixture
+def env_settings(deployed, monkeypatch) -> Settings:
+    """The deployed workspace, as get_settings() sees it: through environment
+    variables, as the command line and the Prefect flows read their settings."""
+    for field in ["source_dir", "ingested_dir", "test_data", "mlflow_dir", "reports_dir"]:
+        monkeypatch.setenv(f"CHURNGUARD_{field.upper()}", str(getattr(deployed, field)))
+    monkeypatch.setenv("CHURNGUARD_MODEL__MAX_ITER", str(FAST_MODEL.max_iter))
+    monkeypatch.setenv("CHURNGUARD_MODEL__THRESHOLD_FOLDS", str(FAST_MODEL.threshold_folds))
+    get_settings.cache_clear()
+    yield deployed
+    get_settings.cache_clear()

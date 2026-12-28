@@ -20,3 +20,7 @@ edited after it is merged; a new record replaces it instead.
 | [0011](0011-mlflow-registry.md) | Track every model in an MLflow registry, with champion and challenger aliases | 4 |
 | [0012](0012-promotion-gate.md) | A promotion gate: the challenger must not be worse than the champion | 4 |
 | [0013](0013-skops-not-pickle.md) | Save models with skops and a reviewed list of types, not pickle | 4 |
+| [0014](0014-fastapi-json-contract.md) | Serve predictions with FastAPI, from JSON validated against the data contract | 5 |
+| [0015](0015-docker-image.md) | One Docker image for every command, built from the lock file | 5 |
+| [0016](0016-prefect-orchestration.md) | Orchestrate the loop with Prefect flows instead of cron | 6 |
+| [0017](0017-mlflow-server-and-compose.md) | Run the platform with docker compose, around an MLflow server | 6 |

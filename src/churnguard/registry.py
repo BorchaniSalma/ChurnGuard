@@ -9,18 +9,22 @@ version is for:
 - challenger: the latest model trained, waiting for the promotion gate;
 - champion: the model in production, used by the API and the monitoring loop.
 
-Everything stays on this machine: a SQLite database and an artifact folder in
-mlflow_dir. To browse it:  mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db
+The registry is either a folder on this machine (a SQLite database and an
+artifact folder in mlflow_dir; `churnguard ui` browses it), or an MLflow
+server when the tracking_uri setting is set, as in docker compose. With a
+server, models are uploaded to it over HTTP, so any machine or container that
+can reach it shares the same registry.
 """
 
 import os
 
-# Set before importing mlflow: never send usage data, and keep the output quiet.
-os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
+# Set before importing mlflow: keep its output quiet. (Telemetry is turned
+# off in churnguard/__init__.py.)
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 os.environ.setdefault("MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR", "false")
 
 import logging
+import threading
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,20 +92,39 @@ class ModelVersion:
 
 
 class Registry:
-    """The MLflow tracking store and model registry in one folder."""
+    """The MLflow tracking store and model registry."""
 
-    def __init__(self, mlflow_dir: Path) -> None:
-        folder = Path(mlflow_dir).resolve()
-        folder.mkdir(parents=True, exist_ok=True)
-        self.tracking_uri = f"sqlite:///{folder / 'mlflow.db'}"
+    def __init__(self, tracking_uri: str, artifact_location: str | None = None) -> None:
+        """
+        Args:
+            tracking_uri: Where MLflow keeps runs and the registry: a database
+                (sqlite:///...) or a server (http://...).
+            artifact_location: Where a new experiment stores its files. None
+                lets the server decide (it then stores them itself).
+        """
+        self.tracking_uri = tracking_uri
         self._activate()
         self.client = MlflowClient(self.tracking_uri)
         experiment = self.client.get_experiment_by_name(EXPERIMENT_NAME)
         self.experiment_id = (
             experiment.experiment_id
             if experiment
-            else self.client.create_experiment(EXPERIMENT_NAME, artifact_location=(folder / "artifacts").as_uri())
+            else self.client.create_experiment(EXPERIMENT_NAME, artifact_location=artifact_location)
         )
+
+    @classmethod
+    def local(cls, mlflow_dir: Path) -> "Registry":
+        """A registry in a folder: mlflow_dir/mlflow.db and mlflow_dir/artifacts/."""
+        folder = Path(mlflow_dir).resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        return cls(f"sqlite:///{folder / 'mlflow.db'}", artifact_location=(folder / "artifacts").as_uri())
+
+    @classmethod
+    def from_settings(cls, settings) -> "Registry":
+        """The MLflow server of tracking_uri if it is set, otherwise the folder mlflow_dir."""
+        if settings.tracking_uri:
+            return cls(settings.tracking_uri)
+        return cls.local(settings.mlflow_dir)
 
     def _activate(self) -> None:
         # MLflow's fluent API (runs, artifacts, loading) uses a global URI
@@ -217,11 +240,14 @@ class ChampionCache:
     def __init__(self, registry: Registry) -> None:
         self._registry = registry
         self._current: ModelVersion | None = None
+        # The API answers requests in several threads: load a new model once
+        self._lock = threading.Lock()
 
     def get(self) -> ModelVersion:
         version = self._registry.version_of(CHAMPION)
         if version is None:
             raise NoChampionError()
-        if self._current is None or self._current.version != version:
-            self._current = self._registry.load(version)
-        return self._current
+        with self._lock:
+            if self._current is None or self._current.version != version:
+                self._current = self._registry.load(version)
+            return self._current

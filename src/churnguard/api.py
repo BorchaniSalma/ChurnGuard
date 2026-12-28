@@ -1,75 +1,115 @@
 """
-HTTP API: predictions of the champion model, its score and diagnostics.
+HTTP API: churn predictions from the champion model, and what the model is.
 
-Run it with `churnguard serve` (development) or gunicorn:
-    gunicorn "churnguard.api:create_app()"
+Run it with `churnguard serve`, or in Docker (see the Dockerfile). The
+interactive documentation is at /docs.
 
 The champion is looked up on every request (a few milliseconds) and reloaded
 only when it changes, so a newly promoted model is served without a restart.
 """
 
 import logging
+from contextlib import asynccontextmanager
 
 import pandas as pd
-from flask import Flask, jsonify, request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
-from churnguard import diagnostics
+from churnguard import __version__, diagnostics
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
-from churnguard.preprocessing import clean_dataset, split_features_target
+from churnguard.preprocessing import encode_categoricals
 from churnguard.registry import ChampionCache, NoChampionError, Registry
+from churnguard.schemas import ModelInfo, Prediction, PredictionRequest, PredictionResponse
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, registry: Registry | None = None) -> Flask:
+def create_app(settings: Settings | None = None, registry: Registry | None = None) -> FastAPI:
     """
-    Build the Flask app.
+    Build the app.
 
     A factory rather than a module-level app, so that tests (and later,
-    other deployments) can give it their own settings.
+    other deployments) can give it their own settings and registry.
     """
     s = settings or get_settings()
-    champion = ChampionCache(registry or Registry(s.mlflow_dir))
-    app = Flask(__name__)
+    champion = ChampionCache(registry or Registry.from_settings(s))
 
-    @app.errorhandler(NoChampionError)
-    def no_champion(error):
-        return jsonify({"error": str(error)}), 503
-
-    @app.post("/prediction")
-    def prediction():
-        """Predict churn for every row of a CSV file on the server.
-
-        Body: {"file_name": "path/to/file.csv"}
-        """
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # Load the model before the first request, not during it
         try:
-            data = clean_dataset(pd.read_csv(request.get_json()["file_name"]))
-        except (KeyError, TypeError, FileNotFoundError, pd.errors.ParserError) as e:
-            return jsonify({"error": f"Expected a JSON body with a readable 'file_name': {e}"}), 400
-        features, _ = split_features_target(data)
-        return jsonify(champion.get().model.predict(features).tolist())
+            logger.info("Serving champion version %d", champion.get().version)
+        except NoChampionError as e:
+            logger.warning("%s", e)
+        yield
 
-    @app.get("/scoring")
-    def scoring():
-        """F1 score of the champion on the test data, and its version."""
+    app = FastAPI(
+        title="ChurnGuard",
+        version=__version__,
+        summary="Predicts which bank customers are about to leave, with the champion model of the registry.",
+        lifespan=lifespan,
+    )
+
+    @app.exception_handler(NoChampionError)
+    def no_champion(request: Request, error: NoChampionError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=503)
+
+    @app.get("/health", tags=["operations"])
+    def health() -> dict[str, str]:
+        """The process is up. Says nothing about the model: see /ready."""
+        return {"status": "ok"}
+
+    @app.get("/ready", tags=["operations"])
+    def ready() -> dict[str, int]:
+        """A champion model is loaded and predictions can be served (503 otherwise)."""
+        return {"model_version": champion.get().version}
+
+    @app.post("/predict", tags=["model"])
+    def predict(request: PredictionRequest) -> PredictionResponse:
+        """Churn probability and decision for up to 1,000 customers."""
         current = champion.get()
-        return jsonify({"score": current.metrics["test_f1"], "version": current.version})
-
-    @app.get("/summarystats")
-    def summary_stats():
-        """Mean, median and standard deviation of each feature."""
-        return jsonify(diagnostics.summary_statistics(s.ingested_dir / MERGED_DATA))
-
-    @app.get("/diagnostics")
-    def diagnostics_report():
-        """Missing data, pipeline timing and outdated dependencies."""
-        return jsonify(
-            {
-                "missing_percentage": diagnostics.missing_percentage(s.ingested_dir / MERGED_DATA),
-                "execution_time": diagnostics.execution_time(s.source_dir, s.model),
-                "outdated_packages": diagnostics.outdated_packages(),
-            }
+        rows = pd.DataFrame([customer.model_dump() for customer in request.customers])
+        features = encode_categoricals(rows)[list(current.model.feature_names_in_)]
+        probabilities = current.model.predict_proba(features)[:, 1]
+        decisions = current.model.predict(features)
+        return PredictionResponse(
+            model_version=current.version,
+            threshold=round(float(current.model.best_threshold_), 4),
+            predictions=[
+                Prediction(churn_probability=round(float(p), 4), will_churn=bool(d))
+                for p, d in zip(probabilities, decisions, strict=True)
+            ],
         )
+
+    @app.get("/model", tags=["model"])
+    def model_info() -> ModelInfo:
+        """The champion: its version, threshold, test metrics and training data."""
+        current = champion.get()
+        return ModelInfo(
+            version=current.version,
+            threshold=round(float(current.model.best_threshold_), 4),
+            test_metrics={
+                name.removeprefix("test_"): value for name, value in current.metrics.items() if name.startswith("test_")
+            },
+            trained_on=sorted(current.trained_on),
+            run_id=current.run_id,
+        )
+
+    @app.get("/summarystats", tags=["data"])
+    def summary_stats() -> dict[str, dict[str, float]]:
+        """Mean, median and standard deviation of each feature of the ingested data."""
+        return diagnostics.summary_statistics(s.ingested_dir / MERGED_DATA)
+
+    @app.get("/diagnostics", tags=["operations"])
+    def diagnostics_report() -> dict:
+        """The latest diagnostics report (missing data, pipeline timing, outdated dependencies).
+
+        Produced by the scheduled diagnostics flow or `churnguard diagnose`, never in the request.
+        """
+        report = diagnostics.latest_report(s.reports_dir)
+        if report is None:
+            raise HTTPException(404, "No diagnostics report yet: run `churnguard diagnose` or the diagnostics flow")
+        return report
 
     return app

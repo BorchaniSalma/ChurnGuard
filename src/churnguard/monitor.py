@@ -25,8 +25,8 @@ from churnguard.config import Settings
 from churnguard.drift import data_drift, monitored_columns
 from churnguard.ingestion import find_new_files, ingest
 from churnguard.preprocessing import clean_dataset
-from churnguard.promotion import evaluate_and_promote
-from churnguard.registry import CHAMPION, Registry
+from churnguard.promotion import GateDecision, evaluate_and_promote
+from churnguard.registry import CHAMPION, ModelVersion, Registry
 from churnguard.scoring import score
 from churnguard.training import train_candidate
 
@@ -68,48 +68,93 @@ def drift_detected(deployed_score: float, new_score: float, tolerance: float = 0
     return new_score < deployed_score - tolerance
 
 
-def run_once(settings: Settings, registry: Registry | None = None) -> MonitorResult:
-    """Run one iteration of the monitoring loop."""
+@dataclass(frozen=True)
+class DriftCheck:
+    """The champion compared with the new files."""
+
+    deployed_f1: float
+    batch_f1: float
+    psi: dict[str, float]
+    drifted_columns: list[str]
+    performance_drop: bool
+
+    @property
+    def detected(self) -> bool:
+        return self.performance_drop or bool(self.drifted_columns)
+
+
+# The steps of the loop. run_once below chains them; flows.py runs the same
+# steps as Prefect tasks. Each step makes its own decisions, so the two cannot
+# disagree.
+
+
+def find_new_data(settings: Settings, champion: ModelVersion) -> list[str]:
+    """Source files the champion was not trained on and that were not checked yet."""
+    checked = read_record(settings.ingested_dir / CHECKED_RECORD)
+    new_files = find_new_files(settings.source_dir, champion.trained_on | checked)
+    logger.info("New data: %s", new_files or "none")
+    return new_files
+
+
+def check_drift(settings: Settings, champion: ModelVersion, new_files: list[str]) -> DriftCheck:
+    """
+    Compare the champion with the new files (F1 and PSI). Without drift, the
+    files are recorded as checked, so the next run does not check them again.
+    """
     s = settings
-    registry = registry or Registry(s.mlflow_dir)
-    champion = registry.load(CHAMPION)
-    checked = s.ingested_dir / CHECKED_RECORD
-    new_files = find_new_files(s.source_dir, champion.trained_on | read_record(checked))
-    if not new_files:
-        logger.info("No new data in %s", s.source_dir)
-        return MonitorResult(Outcome.NO_NEW_DATA, champion.version)
-    logger.info("New data found: %s", new_files)
-
-    ingest(s.source_dir, s.ingested_dir)
     batch = clean_dataset([pd.read_csv(s.source_dir / name) for name in new_files])
-
     deployed_f1 = champion.metrics["test_f1"]
     batch_f1 = score(champion.model, batch)
-    performance_drop = drift_detected(deployed_f1, batch_f1, s.f1_tolerance)
     psi = data_drift(champion.profile, monitored_columns(batch))
-    drifted = [column for column, value in psi.items() if value >= s.psi_threshold]
-    logger.info("Champion F1: %.4f on test data, %.4f on new data", deployed_f1, batch_f1)
-    logger.info("Highest PSI: %s", {c: round(v, 3) for c, v in list(psi.items())[:3]})
-
-    details = dict(
-        champion_version=champion.version,
-        new_files=new_files,
+    result = DriftCheck(
         deployed_f1=deployed_f1,
         batch_f1=batch_f1,
         psi=psi,
-        drifted_columns=drifted,
-        performance_drop=performance_drop,
+        drifted_columns=[column for column, value in psi.items() if value >= s.psi_threshold],
+        performance_drop=drift_detected(deployed_f1, batch_f1, s.f1_tolerance),
     )
-    if not (performance_drop or drifted):
-        add_to_record(new_files, checked)
-        return MonitorResult(Outcome.NO_DRIFT, **details)
+    logger.info("Champion F1: %.4f on test data, %.4f on new data", deployed_f1, batch_f1)
+    logger.info("Highest PSI: %s", {c: round(v, 3) for c, v in list(psi.items())[:3]})
+    if not result.detected:
+        add_to_record(new_files, s.ingested_dir / CHECKED_RECORD)
+    return result
 
-    logger.info("Drift detected (performance drop: %s, drifted columns: %s): retraining", performance_drop, drifted)
+
+def retrain(settings: Settings, registry: Registry, new_files: list[str]) -> tuple[int, GateDecision]:
+    """
+    Train a challenger on all ingested data and put it through the promotion
+    gate. If the gate rejects it, the new files are recorded as checked: the
+    data is kept, but the loop does not retrain on it every run.
+    """
+    s = settings
     version = train_candidate(s, registry)
     decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance)
     if not decision.promote:
-        # The challenger has seen these files; do not retrain on them every run
-        add_to_record(new_files, checked)
+        add_to_record(new_files, s.ingested_dir / CHECKED_RECORD)
+    return version, decision
+
+
+def summarize(
+    champion: ModelVersion,
+    new_files: list[str] | None = None,
+    drift: DriftCheck | None = None,
+    retrained: tuple[int, GateDecision] | None = None,
+) -> MonitorResult:
+    """What a run did, from what each step returned."""
+    if not new_files:
+        return MonitorResult(Outcome.NO_NEW_DATA, champion.version)
+    details = dict(
+        champion_version=champion.version,
+        new_files=new_files,
+        deployed_f1=drift.deployed_f1,
+        batch_f1=drift.batch_f1,
+        psi=drift.psi,
+        drifted_columns=drift.drifted_columns,
+        performance_drop=drift.performance_drop,
+    )
+    if retrained is None:
+        return MonitorResult(Outcome.NO_DRIFT, **details)
+    version, decision = retrained
     return MonitorResult(
         Outcome.PROMOTED if decision.promote else Outcome.REJECTED,
         challenger_version=version,
@@ -117,3 +162,19 @@ def run_once(settings: Settings, registry: Registry | None = None) -> MonitorRes
         gate_reason=decision.reason,
         **details,
     )
+
+
+def run_once(settings: Settings, registry: Registry | None = None) -> MonitorResult:
+    """Run one iteration of the monitoring loop."""
+    s = settings
+    registry = registry or Registry.from_settings(s)
+    champion = registry.load(CHAMPION)
+    new_files = find_new_data(s, champion)
+    if not new_files:
+        return summarize(champion)
+    ingest(s.source_dir, s.ingested_dir)
+    drift = check_drift(s, champion, new_files)
+    if not drift.detected:
+        return summarize(champion, new_files, drift)
+    logger.info("Drift detected: retraining")
+    return summarize(champion, new_files, drift, retrain(s, registry, new_files))

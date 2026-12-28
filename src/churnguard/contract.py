@@ -3,7 +3,9 @@ The data contract: what a batch of customer data must look like.
 
 Every file is checked against it before it is used, so a bad file is
 rejected with a clear report instead of silently becoming a bad model.
-The ranges come from the reference data, with a margin.
+The ranges come from the reference data, with a margin. The API's request
+model (schemas.py) uses the same ranges, so a customer the API accepts is one
+ingestion would accept too.
 """
 
 import pandas as pd
@@ -14,18 +16,24 @@ from churnguard.preprocessing import CATEGORY_ORDER, TARGET_COLUMN
 
 BINARY = Check.isin([0, 1])
 
+# Inclusive ranges of the numeric features
+CREDIT_SCORE = (300, 900)
+AGE = (18, 100)
+TENURE = (0, 50)
+NUM_OF_PRODUCTS = (1, 10)
+
 CUSTOMER_SCHEMA = pa.DataFrameSchema(
     {
         "RowNumber": Column(int, Check.ge(1)),
         "CustomerId": Column(int, Check.ge(1), unique=True),
         "Surname": Column(str),
-        "CreditScore": Column(int, Check.in_range(300, 900)),
+        "CreditScore": Column(int, Check.in_range(*CREDIT_SCORE)),
         "Geography": Column(str, Check.isin(CATEGORY_ORDER["Geography"])),
         "Gender": Column(str, Check.isin(CATEGORY_ORDER["Gender"])),
-        "Age": Column(int, Check.in_range(18, 100)),
-        "Tenure": Column(int, Check.in_range(0, 50)),
+        "Age": Column(int, Check.in_range(*AGE)),
+        "Tenure": Column(int, Check.in_range(*TENURE)),
         "Balance": Column(float, Check.ge(0)),
-        "NumOfProducts": Column(int, Check.in_range(1, 10)),
+        "NumOfProducts": Column(int, Check.in_range(*NUM_OF_PRODUCTS)),
         "HasCrCard": Column(int, BINARY),
         "IsActiveMember": Column(int, BINARY),
         "EstimatedSalary": Column(float, Check.gt(0)),

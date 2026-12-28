@@ -179,7 +179,7 @@ def replay(
     )
     s.source_dir.mkdir()
     shutil.copy(reference_file, s.source_dir)
-    registry = Registry(s.mlflow_dir)
+    registry = Registry.local(s.mlflow_dir)
     ingest(s.source_dir, s.ingested_dir)
     evaluate_and_promote(registry, train_candidate(s, registry), s.test_data, s.promotion_tolerance)
 

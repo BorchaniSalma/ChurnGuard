@@ -10,17 +10,21 @@ import subprocess
 import sys
 import tempfile
 import timeit
+from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
 import pandas as pd
 
-from churnguard.config import ModelSettings
+from churnguard.artifacts import MERGED_DATA
+from churnguard.config import ModelSettings, Settings
 from churnguard.ingestion import ingest
 from churnguard.preprocessing import TARGET_COLUMN
 from churnguard.training import train
 
 logger = logging.getLogger(__name__)
+
+REPORT_FILE = "diagnostics.json"
 
 
 def summary_statistics(data_file: Path) -> dict[str, dict[str, float]]:
@@ -60,12 +64,13 @@ def _direct_dependencies() -> set[str]:
     return {re.split(r"[\s<>=!~;\[]", req, maxsplit=1)[0].lower().replace("_", "-") for req in requirements}
 
 
-def outdated_packages() -> list[dict[str, str]]:
+def outdated_packages() -> list[dict[str, str]] | None:
     """
     Direct dependencies that have a newer release on PyPI.
 
     Uses `uv pip list --outdated` when uv is installed, otherwise pip. Needs
-    network access; returns an empty list if neither tool can tell.
+    network access. Returns None if neither tool can tell (as in the Docker
+    image, which has neither): unknown, not "nothing is outdated".
     """
     commands = []
     if shutil.which("uv"):
@@ -77,8 +82,8 @@ def outdated_packages() -> list[dict[str, str]]:
         if result.returncode == 0:
             break
     else:
-        logger.warning("Could not check for outdated packages")
-        return []
+        logger.warning("Could not check for outdated packages: no uv or pip, or no network")
+        return None
 
     direct = _direct_dependencies()
     return [
@@ -86,3 +91,37 @@ def outdated_packages() -> list[dict[str, str]]:
         for p in json.loads(result.stdout or "[]")
         if p["name"].lower().replace("_", "-") in direct
     ]
+
+
+def run_report(settings: Settings, outdated: bool = True) -> dict:
+    """
+    Run every diagnostic and save the report as reports_dir/diagnostics.json,
+    where the API's /diagnostics reads it. Timing a training run takes a few
+    seconds, so it runs here (on a schedule, or on demand) and never inside a
+    request.
+    """
+    s = settings
+    report = {
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "missing_percentage": missing_percentage(s.ingested_dir / MERGED_DATA),
+        "execution_time": execution_time(s.source_dir, s.model),
+        "outdated_packages": _outdated_or_reason(outdated),
+    }
+    path = Path(s.reports_dir) / REPORT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2))
+    logger.info("Diagnostics saved to %s", path)
+    return report
+
+
+def _outdated_or_reason(check: bool) -> list[dict[str, str]] | str:
+    if not check:
+        return "skipped"
+    found = outdated_packages()
+    return "unknown: no uv or pip to check with, or no network" if found is None else found
+
+
+def latest_report(reports_dir: Path) -> dict | None:
+    """The last saved diagnostics report, or None."""
+    path = Path(reports_dir) / REPORT_FILE
+    return json.loads(path.read_text()) if path.exists() else None
