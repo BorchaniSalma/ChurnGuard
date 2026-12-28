@@ -57,7 +57,7 @@ def test_cli_manual_lifecycle(env_settings):
     assert "Ingested 1 files" in run("ingest")
     assert "Registered version 2 as the challenger" in run("train")
     # Same data and settings as version 1, so the gate lets it through
-    assert "Version 2: promoted: challenger F1" in run("promote")
+    assert "Version 2: promoted: on test data (2000), challenger F1" in run("promote")
     assert "Version 2: already the champion" in runner.invoke(app, ["promote"]).output
     assert "Saved" in run("report")
     assert (env_settings.reports_dir / "confusion_matrix.png").exists()
