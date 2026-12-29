@@ -1,0 +1,27 @@
+{
+  "metrics": {
+    "f1": 0.6489,
+    "pr_auc": 0.7057,
+    "roc_auc": 0.8718,
+    "brier": 0.0983,
+    "precision": 0.6189,
+    "recall": 0.6819
+  },
+  "threshold": 0.3011,
+  "recall_by_group": {
+    "Gender": {
+      "Female": 0.7227,
+      "Male": 0.6301
+    },
+    "Geography": {
+      "France": 0.6025,
+      "Germany": 0.773,
+      "Spain": 0.6522
+    }
+  },
+  "trained_on": [
+    "data/reference/train1.csv",
+    "data/reference/train2.csv"
+  ],
+  "scikit_learn": "1.9.1"
+}

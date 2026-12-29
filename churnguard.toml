@@ -27,6 +27,10 @@ new_customers_tolerance = 0.045
 # ... or if the gap between the best and the worst group's recall, by gender or
 # by country, is wider than the champion's by more than fairness_tolerance
 fairness_tolerance = 0.06
+# Continuous integration (`churnguard quality`) applies the same gate to every
+# change, against quality-baseline.json, and also fails if PR-AUC drops by more
+# than this: two standard deviations between models trained on resampled data
+quality_pr_auc_tolerance = 0.02
 # When the loop retrains, this share of the new customers is held out from
 # training to judge the challenger, if that makes at least holdout_min_rows.
 holdout_fraction = 0.5

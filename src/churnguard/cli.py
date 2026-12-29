@@ -293,6 +293,32 @@ REFERENCE_FILES = [Path("data/reference/train1.csv"), Path("data/reference/train
 
 
 @app.command()
+def quality(
+    update: Annotated[bool, typer.Option(help="Record the measures as the new baseline instead of judging.")] = False,
+    summary: Annotated[Path | None, typer.Option(help="Append a Markdown table to this file (CI job summary).")] = None,
+    reference: Annotated[list[Path], typer.Option(help="Training data.")] = REFERENCE_FILES,
+) -> None:
+    """Train from the current code and settings, and fail if the model is worse than the baseline."""
+    from churnguard.quality import BASELINE_FILE, as_markdown, judge, load_baseline, measure, save_baseline
+
+    s = get_settings()
+    current = measure(s, reference)
+    if update:
+        save_baseline(current)
+        typer.echo(f"Baseline recorded in {BASELINE_FILE}: F1 {current['metrics']['f1']}")
+        return
+    baseline = load_baseline()
+    decision = judge(current, baseline, s)
+    table = as_markdown(current, baseline, decision)
+    typer.echo(table)
+    if summary:
+        with summary.open("a") as file:
+            file.write(table)
+    if not decision.promote:
+        raise typer.Exit(1)
+
+
+@app.command()
 def compare(
     folds: Annotated[int, typer.Option(min=2, help="Cross-validation folds.")] = 5,
     reference: Annotated[list[Path], typer.Option(help="Training data to compare on.")] = REFERENCE_FILES,
