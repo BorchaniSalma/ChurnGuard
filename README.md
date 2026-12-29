@@ -1,6 +1,6 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse, on the test data and on new customers held out from its training. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. Prometheus watches the API and the latest monitoring report, with tested alert rules, and Grafana shows both on one dashboard. `docker compose up` starts the whole platform: MLflow server, Prefect server, API, scheduler, Prometheus and Grafana.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse, on the test data and on new customers held out from its training, and not less fair to any gender or country. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. Prometheus watches the API and the latest monitoring report, with tested alert rules, and Grafana shows both on one dashboard. `docker compose up` starts the whole platform: MLflow server, Prefect server, API, scheduler, Prometheus and Grafana.
 
 [![CI](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml)
 [![Secret scan](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml)
@@ -37,7 +37,7 @@ flowchart LR
     drift -- no --> stop2([keep the champion,<br/>mark files as checked])
     drift -- yes --> hold[Hold out half of<br/>the new customers]
     hold --> train[Train a challenger on the rest<br/>register it in MLflow with its<br/>metrics, data profile and lineage]
-    train --> gate{Promotion gate, same customers<br/>for both models: not worse<br/>on the test data − 0.03<br/>and the new customers − 0.045?}
+    train --> gate{Promotion gate, same customers<br/>for both models: not worse<br/>on the test data − 0.03<br/>and the new customers − 0.045,<br/>recall gap by gender and<br/>country not 0.06 wider?}
     gate -- yes --> promote([challenger becomes champion<br/>the API serves it at once])
     gate -- no --> reject([champion stays,<br/>decision recorded on the version])
 ```
@@ -105,7 +105,9 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
   - the fixed test data (2,000 customers, tolerance 0.03), so that a new model never forgets the customers the first one was judged on;
   - when the loop retrains on new data, half of the new customers, held out from the challenger's training (tolerance 0.045), so that the gate judges both models on the customers of today. In the first shocked month, over five simulations, the challenger is ahead by up to 0.077 on the new customers, while on the test data the two models differ by at most 0.024.
 
-  Each tolerance is two standard deviations of the F1 difference between two equally good models on that many customers. The decision and its numbers are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
+  - **fairness:** on the test data, the gap between the best and the worst group's recall (the share of leavers it finds), by gender and by country, must not be more than 0.06 wider than the champion's. A missed leaver gets no retention offer, so recall is where unfairness costs a customer. A model trained on labels where half the Spanish leavers were recorded as staying kept its F1 within 0.014 of the champion's, but found 33% of Spanish leavers instead of 64%: only this check rejects it.
+
+  Each tolerance is two standard deviations of the difference between two equally good models on that many customers. The decision and its numbers, and the recall of each group, are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
 - **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -132,7 +134,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
 
 | Area | Tools |
 |---|---|
-| Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera |
+| Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera, fairlearn |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Monitoring | Evidently (data drift and classification reports), PSI |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
@@ -358,6 +360,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── scoring.py           F1 and other metrics of a model on a dataset
 │   ├── registry.py          MLflow registry: register, load, champion and challenger aliases
 │   ├── promotion.py         The promotion gate
+│   ├── fairness.py          Recall by gender and by country, for the gate
 │   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
