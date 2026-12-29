@@ -14,6 +14,18 @@ The model predicts customer churn (`Exited`) from bank-customer data with gradie
 
 > Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
 
+## Live demo
+
+The demo page ([`static/demo.html`](src/churnguard/static/demo.html), served by the API at `/`) lets anyone score a customer, read the SHAP reasons and the analyst's write-up, and follow the champion through a replayed simulated year: drift, retraining, and the gate's decisions, including a challenger rejected for being less fair. It is deployed to a Hugging Face Space from GitHub Actions on every merge ([`deploy.yml`](.github/workflows/deploy.yml)), from the same Dockerfile plus one stage that prepares the platform at build time. Without an Anthropic API key in the Space's secrets, analyses are written by rules and say so.
+
+To run it locally:
+
+```bash
+deploy/huggingface/assemble.sh /tmp/churnguard-space
+docker build -t churnguard:demo /tmp/churnguard-space
+docker run --rm -p 8000:8000 -e ANTHROPIC_API_KEY churnguard:demo   # then open http://localhost:8000
+```
+
 ## Contents
 
 1. [Lifecycle](#lifecycle)
@@ -333,6 +345,9 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 | POST | `/predict` with `{"customers": [...]}` (1 to 1,000) | Each customer's churn probability and decision, the threshold and the model version |
 | POST | `/explain` | The same, with each customer's main reasons (`?top=`, 1 to 10, default 3): feature, value, SHAP contribution, raises or lowers the risk. 409 if the champion predates decision 0022 |
 | POST | `/analyze` | One customer: prediction, five main reasons, risk level and a written analysis (summary, drivers, retention actions, caveats); `source` says whether Claude or rules wrote it |
+| GET | `/` | The demo page |
+| GET | `/demo/timeline` | The replayed simulated year of the demo, month by month (`churnguard demo-prepare`) |
+| GET | `/monitoring/report` | The latest Evidently data drift report, as an HTML page |
 | GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
 | GET | `/health` | 200 while the process is up |
 | GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
@@ -375,6 +390,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── fairness.py          Recall by gender and by country, for the gate
 │   ├── explain.py           SHAP values: each prediction's reasons, each version's feature importance
 │   ├── analyst.py           The LLM risk analyst of /analyze, and its fallback by rules
+│   ├── demo.py              Prepares the public demo; static/demo.html is its page
 │   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
@@ -394,7 +410,8 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── prometheus/          Scrape configuration, alert rules and their tests
 │   └── grafana/             Data source, dashboard (JSON) and how Grafana loads them
 ├── Dockerfile               The image: every command and both servers
-├── scripts/                 Smoke tests of the image and of the whole platform (run in CI)
+├── deploy/huggingface/      The Space: its card, the demo stage of the image, assemble.sh
+├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI)
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
 │   ├── test/                Held-out test data for scoring
