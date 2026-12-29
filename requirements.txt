@@ -522,7 +522,7 @@ rpds-py==2026.12.2
     #   referencing
 ruamel-yaml==0.19.1
     # via prefect
-scikit-learn==1.9.1
+scikit-learn==1.10.0
     # via
     #   churnguard
     #   evidently
