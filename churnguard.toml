@@ -24,6 +24,9 @@ psi_threshold = 0.1
 # (2000 and 300 customers; docs/decisions/0012-promotion-gate.md and 0018).
 promotion_tolerance = 0.03
 new_customers_tolerance = 0.045
+# ... or if the gap between the best and the worst group's recall, by gender or
+# by country, is wider than the champion's by more than fairness_tolerance
+fairness_tolerance = 0.06
 # When the loop retrains, this share of the new customers is held out from
 # training to judge the challenger, if that makes at least holdout_min_rows.
 holdout_fraction = 0.5

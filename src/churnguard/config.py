@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     below the champion's (see promotion.py)."""
 
     new_customers_tolerance: float = Field(0.045, ge=0, le=1)
+    # A challenger is also rejected if its recall gap between groups, by
+    # gender or by country, is this much wider than the champion's
+    # (decision 0021)
+    fairness_tolerance: float = Field(0.06, ge=0, le=1)
     """Nor more than this below on the new customers held out from its
     training: F1 on a few hundred customers is noisier."""
 

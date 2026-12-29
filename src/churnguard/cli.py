@@ -84,7 +84,9 @@ def bootstrap() -> None:
         return
     ingest(s.source_dir, s.ingested_dir)
     version = train_candidate(s, registry)
-    decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance)
+    decision = evaluate_and_promote(
+        registry, version, s.test_data, s.promotion_tolerance, fairness_tolerance=s.fairness_tolerance
+    )
     typer.echo(f"Version {version}: {decision.reason}")
 
 
@@ -103,7 +105,9 @@ def promote(
         version = registry.version_of(CHALLENGER)
     if version is None:
         raise typer.BadParameter("No challenger: run `churnguard train` first")
-    decision = evaluate_and_promote(registry, version, s.test_data, s.promotion_tolerance, force=force)
+    decision = evaluate_and_promote(
+        registry, version, s.test_data, s.promotion_tolerance, force=force, fairness_tolerance=s.fairness_tolerance
+    )
     typer.echo(f"Version {version}: {decision.reason}")
     if not decision.promote:
         raise typer.Exit(1)
