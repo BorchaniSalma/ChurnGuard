@@ -85,6 +85,7 @@ cloudpickle==3.1.3
     #   mlflow-skinny
     #   prefect
     #   pydocket
+    #   shap
 colorama==0.4.6
     # via
     #   griffecli
@@ -316,6 +317,7 @@ numpy==2.4.6
     #   scikit-learn
     #   scipy
     #   seaborn
+    #   shap
     #   skops
     #   statsmodels
 oauthlib==4.0.1
@@ -350,6 +352,7 @@ packaging==26.4
     #   patsy
     #   plotly
     #   prefect
+    #   shap
     #   skops
     #   statsmodels
 pandas==2.3.3
@@ -360,6 +363,7 @@ pandas==2.3.3
     #   formulaic
     #   mlflow
     #   seaborn
+    #   shap
     #   statsmodels
 pandera==0.37.1
     # via churnguard
@@ -524,6 +528,7 @@ scikit-learn==1.9.1
     #   evidently
     #   fairlearn
     #   mlflow
+    #   shap
     #   skops
 scipy==1.18.1
     # via
@@ -532,12 +537,15 @@ scipy==1.18.1
     #   formulaic
     #   mlflow
     #   scikit-learn
+    #   shap
     #   skops
     #   statsmodels
 seaborn==0.13.2
     # via churnguard
 semver==3.2.2
     # via prefect
+shap==0.54.1
+    # via churnguard
 shellingham==1.5.4
     # via typer
 six==1.17.0
@@ -546,6 +554,8 @@ six==1.17.0
     #   rfc3339-validator
 skops==0.16.0
     # via mlflow
+slicer==0.0.8
+    # via shap
 smmap==5.0.3
     # via gitdb
 sniffio==1.3.1
@@ -576,7 +586,9 @@ threadpoolctl==3.8.0
 toml==0.10.2
     # via prefect
 tqdm==4.70.2
-    # via nltk
+    # via
+    #   nltk
+    #   shap
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
