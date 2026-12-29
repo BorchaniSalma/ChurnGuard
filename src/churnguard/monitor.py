@@ -148,6 +148,7 @@ def retrain(settings: Settings, registry: Registry, new_files: list[str]) -> tup
         s.promotion_tolerance,
         new_customers=held_out,
         new_customers_tolerance=s.new_customers_tolerance,
+        fairness_tolerance=s.fairness_tolerance,
     )
     if not decision.promote:
         add_to_record(new_files, s.ingested_dir / CHECKED_RECORD)

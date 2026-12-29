@@ -36,7 +36,8 @@ def classification_metrics(y_true: pd.Series, y_pred, y_proba=None) -> dict[str,
     return {name: round(float(value), 4) for name, value in result.items()}
 
 
-def _labelled(data: Path | pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+def labelled(data: Path | pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Features and target of labelled data (a CSV file or a DataFrame, raw or cleaned)."""
     df = data if isinstance(data, pd.DataFrame) else pd.read_csv(data)
     X, y = split_features_target(clean_dataset(df))
     if y is None:
@@ -46,11 +47,11 @@ def _labelled(data: Path | pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
 
 def score(model, data: Path | pd.DataFrame) -> float:
     """F1 score of a model on labelled data (a CSV file or a DataFrame, raw or cleaned)."""
-    X, y = _labelled(data)
+    X, y = labelled(data)
     return float(metrics.f1_score(y, model.predict(X)))
 
 
 def evaluate(model, data: Path | pd.DataFrame) -> dict[str, float]:
     """All classification metrics of a model on labelled data."""
-    X, y = _labelled(data)
+    X, y = labelled(data)
     return classification_metrics(y, model.predict(X), model.predict_proba(X)[:, 1])

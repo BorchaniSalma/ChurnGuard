@@ -27,3 +27,4 @@ edited after it is merged; a new record replaces it instead.
 | [0018](0018-judge-on-new-customers.md) | Judge challengers on new customers held out from training | 7 |
 | [0019](0019-evidently-reports.md) | Evidently for monitoring reports, PSI for the decision | 8 |
 | [0020](0020-prometheus-and-grafana.md) | Prometheus metrics from the API, Grafana for the dashboard | 9 |
+| [0021](0021-fairness-in-the-gate.md) | Fairness in the promotion gate: recall gap by gender and by country | 10 |

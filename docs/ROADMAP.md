@@ -30,8 +30,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 |---|---|---|
 | 7 | **Judge on new customers:** when the loop retrains, part of the new customers is held out, and the gate compares challenger and champion on them as well as on the test data; recency weighting measured and not adopted | Done ([note](steps/07-judge-on-new-customers.md)) |
 | 8 | **Drift and quality reports:** for every run with new data, Evidently's data drift and classification reports and a JSON summary with the PSI and the decision, shown in the Prefect UI and served by the API; PSI stays the trigger | Done ([note](steps/08-drift-reports.md)) |
-| 9 | **Metrics and dashboard:** Prometheus metrics from the API and from the latest monitoring report, six alert rules tested with promtool (including a rise of churn), a Grafana dashboard, all in docker compose | In review ([note](steps/09-metrics-dashboard.md)) |
-| 10 | **Fairness in the gate:** F1 and recall by gender and country, on the test data and the new customers; a challenger that is unfair to a group is rejected | Planned |
+| 9 | **Metrics and dashboard:** Prometheus metrics from the API and from the latest monitoring report, six alert rules tested with promtool (including a rise of churn), a Grafana dashboard, all in docker compose | Done ([note](steps/09-metrics-dashboard.md)) |
+| 10 | **Fairness in the gate:** recall by gender and by country (fairlearn); a challenger whose recall gap between groups is more than 0.06 wider than the champion's is rejected, a tolerance measured on 132 pairs of models | In review ([note](steps/10-fairness-gate.md)) |
 | 11 | **Explanations:** SHAP values for each prediction, served by the API | Planned |
 | 12 | **CI gate:** a pull request fails if it lowers model quality | Planned |
 
@@ -63,6 +63,7 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | The gate compares a challenger with the current champion, so small losses on the test data could add up over successive promotions. In the replays they have not (the first champion's test F1 is 0.626; after a year, 0.613 to 0.633), but nothing prevents it. | A floor relative to the first champion |
 | The test data is never refreshed: after a lasting change, it describes customers who are no longer there. | With the month of each customer kept at ingestion |
 | ~~A rise of churn is not flagged as drift: in the shocked month, the share of customers who left goes from 20.3% to 27.7%, which gives a PSI of 0.03 (and 0.06 for Evidently), far below the 0.1 set for the features.~~ | Done in step 9: an alert at 5 points above the training data. It alerts; the loop does not retrain on it |
+| The fairness check compares each challenger with the champion only, so small widenings can add up: in one simulated year, the gap by country went from 0.165 to 0.269 over five promotions (none above 0.048 at once), partly because the shock changes who leaves. | A second check against the first model's gap, or an alert on the champion's gap |
 | Alerts are shown (Prometheus, Grafana) but not sent anywhere. | Alertmanager, with a receiver (email, Slack), when someone is on call |
 | Grafana's admin password is its default until the first sign-in, when Grafana asks for a new one. Ports are published on this machine only. | A password from a secret when deployed |
 | pandas is held at 2.3: Evidently 0.7.23, its newest release, does not import with pandas 3 (it uses a function pandas removed). Dependabot skips pandas 3. | Back to pandas 3 when Evidently supports it |

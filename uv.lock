@@ -642,6 +642,7 @@ name = "churnguard"
 source = { editable = "." }
 dependencies = [
     { name = "evidently" },
+    { name = "fairlearn" },
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "matplotlib" },
@@ -673,6 +674,7 @@ experiments = [
 [package.metadata]
 requires-dist = [
     { name = "evidently", specifier = "==0.7.23" },
+    { name = "fairlearn", specifier = "==0.16.0" },
     { name = "fastapi", specifier = "==0.165.2" },
     { name = "httpx2", specifier = "==2.18.3" },
     { name = "matplotlib", specifier = "==3.11.2" },
@@ -1200,6 +1202,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/bf/89/780e11f9588d9e7128a3f87788354c7946a9cbb1401ad38a48c4db9a4f07/execnet-2.1.2.tar.gz", hash = "sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd", size = 166622, upload-time = "2025-11-12T09:56:37.75Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ab/84/02fc1827e8cdded4aa65baef11296a9bbe595c474f0d6d758af082d849fd/execnet-2.1.2-py3-none-any.whl", hash = "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec", size = 40708, upload-time = "2025-11-12T09:56:36.333Z" },
+]
+
+[[package]]
+name = "fairlearn"
+version = "0.16.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "narwhals" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/26/9e/4cebcd911fa5659ff22a4d99f3f933feafe22fee4ec3462432ab8901849e/fairlearn-0.16.0.tar.gz", hash = "sha256:f267897dfe8f04bff100b7cd986240886409b07ec84d71f9747a470056619643", size = 114963, upload-time = "2026-12-22T05:47:21.935Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7e/13/e746b818797d0260dfacdccea7a68685398a5d5c7a64fe80aeb136556fae/fairlearn-0.16.0-py3-none-any.whl", hash = "sha256:2080686e7d329b34bacf9ae12c4fcca193ba920a61dd6e571642596cb55999bf", size = 145102, upload-time = "2026-12-22T05:47:20.704Z" },
 ]
 
 [[package]]
