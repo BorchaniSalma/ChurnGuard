@@ -182,7 +182,13 @@ def as_markdown(folder: Path) -> str:
     return "\n".join(lines)
 
 
+def latest_folder(reports_dir: Path) -> Path | None:
+    """The folder of the most recent report, or None if there is none."""
+    summaries = sorted((Path(reports_dir) / MONITORING_DIR).glob(f"*/{SUMMARY_FILE}"))
+    return summaries[-1].parent if summaries else None
+
+
 def latest_summary(reports_dir: Path) -> dict | None:
     """The summary of the most recent report, or None if there is none."""
-    folders = sorted((Path(reports_dir) / MONITORING_DIR).glob(f"*/{SUMMARY_FILE}"))
-    return json.loads(folders[-1].read_text()) if folders else None
+    folder = latest_folder(reports_dir)
+    return json.loads((folder / SUMMARY_FILE).read_text()) if folder else None

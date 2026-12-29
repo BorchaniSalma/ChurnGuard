@@ -15,10 +15,10 @@ from typing import Annotated
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from churnguard import __version__, diagnostics, reports
+from churnguard import __version__, demo, diagnostics, reports
 from churnguard.analyst import Analyst, Facts, monitoring_facts
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
@@ -233,5 +233,26 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if summary is None:
             raise HTTPException(404, "No monitoring report yet: it is written when the loop finds new data")
         return summary
+
+    @app.get("/monitoring/report", tags=["operations"], response_class=FileResponse)
+    def monitoring_html() -> FileResponse:
+        """The latest Evidently data drift report, as an HTML page."""
+        folder = reports.latest_folder(s.reports_dir)
+        if folder is None:
+            raise HTTPException(404, "No monitoring report yet: it is written when the loop finds new data")
+        return FileResponse(folder / reports.DRIFT_REPORT, media_type="text/html")
+
+    @app.get("/", include_in_schema=False)
+    def demo_page() -> FileResponse:
+        """The demo page: score a customer, read the analysis, follow a simulated year."""
+        return FileResponse(demo.PAGE, media_type="text/html")
+
+    @app.get("/demo/timeline", tags=["demo"])
+    def demo_timeline() -> list[dict]:
+        """The simulated year replayed for the demo, month by month (`churnguard demo-prepare`)."""
+        timeline = demo.timeline()
+        if timeline is None:
+            raise HTTPException(404, "No simulated year: run `churnguard demo-prepare`")
+        return timeline
 
     return app

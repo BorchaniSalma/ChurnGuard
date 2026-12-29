@@ -118,7 +118,8 @@ def _replay_row(month: dict, result: MonitorResult) -> dict:
     reasons = (["F1 drop"] if result.performance_drop else []) + [f"PSI {c}" for c in result.drifted_columns]
     gate = ""
     if result.challenger_version is not None:
-        verdict = "promoted" if result.gate_reason.startswith("promoted") else "rejected"
+        # "promoted", or "rejected, worse on ..." / "rejected, less fair by ...": the gate's reason without its numbers
+        verdict = result.gate_reason.split(":", 1)[0]
         if result.new_customers_f1:
             new, old = result.new_customers_f1
             gate = f"v{result.challenger_version} {verdict} (F1 on new customers {new:.3f} vs {old:.3f})"

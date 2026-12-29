@@ -90,6 +90,15 @@ def bootstrap() -> None:
     typer.echo(f"Version {version}: {decision.reason}")
 
 
+@app.command("demo-prepare")
+def demo_prepare() -> None:
+    """Prepare the public demo: a first champion, a replayed simulated year and one monitored month."""
+    from churnguard.demo import prepare
+
+    prepare(get_settings())
+    typer.echo("The demo is ready: `churnguard serve` and open http://localhost:8000")
+
+
 @app.command()
 def promote(
     version: Annotated[int | None, typer.Option(help="Version to promote (default: the challenger).")] = None,

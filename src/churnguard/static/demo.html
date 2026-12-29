@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChurnGuard: a self-monitoring churn model</title>
+<meta name="description" content="Score a bank customer, read why, and follow a churn model through a simulated year of drift, retraining and promotion gates.">
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --blue: #257de0; --red: #ec4647; --neutral: #efefef; --band: #f4f4f4;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --good-text: #006c10;
+    --accent: #1757ac;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --blue: #338ced; --red: #eb6263; --neutral: #383838; --band: #222222;
+      --good-text: #53c556; --accent: #6aabf1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+  header h1 { font-size: 2rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header p.lede { color: var(--ink-2); margin: 0 0 16px; max-width: 760px; }
+  a { color: var(--accent); }
+  nav.links { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.95rem; }
+  section { margin-top: 40px; }
+  h2 { font-size: 1.35rem; margin: 0 0 4px; }
+  .sub { color: var(--ink-2); margin: 0 0 16px; font-size: 0.95rem; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 820px) { .grid2 { grid-template-columns: 1fr; } }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 0.85rem; }
+  .tile .value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .note { color: var(--ink-2); font-size: 0.8rem; }
+  form label { display: grid; grid-template-columns: 1fr 140px; align-items: center; gap: 8px;
+               font-size: 0.92rem; margin-bottom: 8px; }
+  input, select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--axis);
+                  background: var(--surface); color: var(--ink); width: 100%; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--axis); background: var(--surface);
+           color: var(--ink); padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; width: 100%;
+                   padding: 9px 12px; font-weight: 600; margin-top: 6px; }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  .hero { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .hero .number { font-size: 3rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+           font-size: 0.85rem; font-weight: 600; border: 1px solid var(--border); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .muted { color: var(--ink-2); }
+  .analysis h3 { font-size: 0.95rem; margin: 16px 0 4px; }
+  .analysis ul { margin: 0; padding-left: 20px; }
+  .source { margin-top: 14px; padding: 8px 12px; border-radius: 8px; background: var(--band); font-size: 0.88rem; }
+  svg text { fill: var(--ink-2); font-size: 12px; }
+  svg .label-strong { fill: var(--ink); }
+  .chart-title { font-weight: 600; margin: 0 0 2px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.85rem; color: var(--ink-2); margin: 4px 0 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--ink-2); font-weight: 600; }
+  td:nth-child(-n+5), th { white-space: nowrap; }
+  .tooltip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink);
+             border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.85rem;
+             box-shadow: 0 4px 16px rgba(0,0,0,0.12); display: none; max-width: 280px; z-index: 10; }
+  .error { color: var(--critical); }
+  .scroll { overflow-x: auto; }
+  img.shot { width: 100%; border-radius: 8px; border: 1px solid var(--border); }
+  footer { margin-top: 48px; color: var(--ink-2); font-size: 0.88rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ChurnGuard</h1>
+    <p class="lede">A churn model that watches itself. It predicts which bank customers are about to leave,
+      explains why, checks every month whether the data has drifted, retrains when it has, and lets a new model
+      replace the old one only if a promotion gate finds it is no worse and no less fair.</p>
+    <nav class="links">
+      <a href="https://github.com/BorchaniSalma/ChurnGuard">Source code and design records</a>
+      <a href="/docs">API documentation</a>
+      <a href="/monitoring/report">Latest drift report</a>
+      <a href="/metrics">Prometheus metrics</a>
+    </nav>
+  </header>
+
+  <section aria-labelledby="model-h">
+    <h2 id="model-h">The model in production</h2>
+    <p class="sub">The current champion of the registry, scored once on 2,000 customers it never saw.</p>
+    <div class="tiles" id="model-tiles"><div class="tile muted">Loading…</div></div>
+  </section>
+
+  <section aria-labelledby="score-h">
+    <h2 id="score-h">Score a customer</h2>
+    <p class="sub">Pick an example or change any field. The API validates the customer, scores them, computes
+      the SHAP reasons and writes a short analysis for a relationship manager.</p>
+    <div class="grid2">
+      <form class="card" id="customer-form">
+        <div class="presets" role="group" aria-label="Example customers">
+          <button type="button" data-preset="risk">At risk</button>
+          <button type="button" data-preset="middle">In between</button>
+          <button type="button" data-preset="loyal">Loyal</button>
+        </div>
+        <label>Age <input name="Age" type="number" min="18" max="100" required></label>
+        <label>Country <select name="Geography"><option>France</option><option>Germany</option><option>Spain</option></select></label>
+        <label>Gender <select name="Gender"><option>Female</option><option>Male</option></select></label>
+        <label>Years as a customer <input name="Tenure" type="number" min="0" max="10" required></label>
+        <label>Products held <input name="NumOfProducts" type="number" min="1" max="4" required></label>
+        <label>Balance (€) <input name="Balance" type="number" min="0" step="0.01" required></label>
+        <label>Credit score <input name="CreditScore" type="number" min="350" max="850" required></label>
+        <label>Estimated salary (€) <input name="EstimatedSalary" type="number" min="0" step="0.01" required></label>
+        <label>Has a credit card <select name="HasCrCard"><option value="1">Yes</option><option value="0">No</option></select></label>
+        <label>Active member <select name="IsActiveMember"><option value="1">Yes</option><option value="0">No</option></select></label>
+        <button class="primary" type="submit">Analyze</button>
+      </form>
+      <div class="card" id="result" aria-live="polite">
+        <p class="muted">Choose a customer and press Analyze.</p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="year-h">
+    <h2 id="year-h">A simulated year</h2>
+    <p class="sub">The monitoring loop replayed over twelve <strong>simulated</strong> months of 600 customers each,
+      sampled from the real data. From July, a made-up economic shock hits German customers: higher balances
+      and more of them leave. Each month the loop measures drift (PSI), checks the champion on the new customers,
+      and retrains when something moved.</p>
+    <div class="card">
+      <p class="chart-title">Champion F1 on each month's new customers</p>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--blue)"></i>F1 of the model in production that month</span>
+        <span><i class="swatch" style="background:var(--band);outline:1px solid var(--grid)"></i>Shock months</span>
+        <span>▲ a new champion was promoted after that month</span>
+      </div>
+      <div id="f1-chart" class="scroll"></div>
+      <p class="chart-title" style="margin-top:18px">Largest drift of the month (PSI)</p>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--blue)"></i>Highest PSI among the columns</span>
+        <span>- - - retraining threshold</span>
+      </div>
+      <div id="psi-chart" class="scroll"></div>
+      <h3 style="font-size:1rem;margin:20px 0 6px">Every decision</h3>
+      <div class="scroll"><table id="year-table"><thead><tr>
+        <th>Month</th><th>Shock</th><th>Champion</th><th>F1 new data</th><th>Top drift</th><th>Decision</th>
+      </tr></thead><tbody><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="mon-h">
+    <h2 id="mon-h">The latest monitoring report</h2>
+    <p class="sub">What the loop found the last time it checked new data in this deployment (the shock month of the
+      simulation). The <a href="/monitoring/report">full Evidently report</a> shows every column.</p>
+    <div class="tiles" id="mon-tiles"><div class="tile muted">Loading…</div></div>
+  </section>
+
+  <section aria-labelledby="ops-h">
+    <h2 id="ops-h">Operations</h2>
+    <p class="sub">With <code>docker compose up</code>, Prometheus watches the API and the monitoring reports, with
+      tested alert rules, and Grafana shows both. Screenshot from the compose stack, on simulated traffic.</p>
+    <img class="shot" loading="lazy" alt="Grafana dashboard: request rate, latency, error share, predicted churn share and data drift"
+         src="https://raw.githubusercontent.com/BorchaniSalma/ChurnGuard/master/docs/images/grafana-dashboard.png">
+  </section>
+
+  <footer>
+    Built on the bank customer churn data of a Udacity MLOps project. The months after the reference data are
+    simulated and labelled as such. Analyses are written by Claude when an API key is configured, by rules
+    otherwise, and always say which.
+  </footer>
+</main>
+<div class="tooltip" id="tooltip" role="status"></div>
+
+<script>
+"use strict";
+const PRESETS = {
+  risk:   {CreditScore: 619, Geography: "Germany", Gender: "Female", Age: 58, Tenure: 2, Balance: 120000,
+           NumOfProducts: 3, HasCrCard: 1, IsActiveMember: 0, EstimatedSalary: 101348.88},
+  middle: {CreditScore: 645, Geography: "Spain", Gender: "Female", Age: 46, Tenure: 4, Balance: 90000,
+           NumOfProducts: 1, HasCrCard: 1, IsActiveMember: 0, EstimatedSalary: 72000},
+  loyal:  {CreditScore: 710, Geography: "France", Gender: "Male", Age: 35, Tenure: 7, Balance: 0,
+           NumOfProducts: 2, HasCrCard: 1, IsActiveMember: 1, EstimatedSalary: 85000},
+};
+const NAMES = {CreditScore: "Credit score", Geography: "Country", Gender: "Gender", Age: "Age", Tenure: "Years as a customer",
+               Balance: "Balance", NumOfProducts: "Products held", HasCrCard: "Has a credit card",
+               IsActiveMember: "Active member", EstimatedSalary: "Estimated salary"};
+const RISK = {high: ["var(--critical)", "High risk"], medium: ["var(--warning)", "Medium risk"], low: ["var(--good)", "Low risk"]};
+const SVGNS = "http://www.w3.org/2000/svg";
+const pct = (x, digits = 0) => (100 * x).toFixed(digits) + "%";
+
+function el(tag, attrs = {}, text) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function tile(label, value, note) {
+  const t = el("div", {class: "tile"});
+  t.append(el("div", {class: "label"}, label), el("div", {class: "value"}, value));
+  if (note) t.append(el("div", {class: "note"}, note));
+  return t;
+}
+async function getJSON(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return response.json();
+}
+
+const tooltip = document.getElementById("tooltip");
+function showTip(event, lines) {
+  tooltip.replaceChildren(...lines.map((line, i) => el("div", i === 0 ? {style: "font-weight:600"} : {}, line)));
+  tooltip.style.display = "block";
+  const x = Math.min(event.clientX + 14, window.innerWidth - tooltip.offsetWidth - 8);
+  tooltip.style.left = x + "px";
+  tooltip.style.top = (event.clientY + 14) + "px";
+}
+function hideTip() { tooltip.style.display = "none"; }
+
+// The model
+async function loadModel() {
+  const box = document.getElementById("model-tiles");
+  try {
+    const model = await getJSON("/model");
+    const m = model.test_metrics;
+    box.replaceChildren(
+      tile("Champion", "version " + model.version, "promoted by the gate"),
+      tile("F1", m.f1.toFixed(3), "leavers vs stayers"),
+      tile("PR-AUC", m.pr_auc.toFixed(3), "ranking of leavers"),
+      tile("Recall", pct(m.recall), "of leavers caught"),
+      tile("Threshold", pct(model.threshold, 1), "tuned for F1"),
+    );
+  } catch (error) {
+    box.replaceChildren(el("div", {class: "tile error"}, "The model is not loaded yet."));
+  }
+}
+
+// Score a customer
+const form = document.getElementById("customer-form");
+function fill(preset) {
+  for (const [name, value] of Object.entries(PRESETS[preset])) form.elements[name].value = value;
+}
+form.querySelectorAll("[data-preset]").forEach(button =>
+  button.addEventListener("click", () => { fill(button.dataset.preset); form.requestSubmit(); }));
+
+function customer() {
+  const data = {};
+  for (const name of Object.keys(NAMES)) {
+    const raw = form.elements[name].value;
+    data[name] = ["Geography", "Gender"].includes(name) ? raw : Number(raw);
+  }
+  return data;
+}
+
+function reasonsChart(reasons) {
+  const width = 560, row = 30, left = 170, right = 70, height = reasons.length * row + 26;
+  const max = Math.max(...reasons.map(r => Math.abs(r.contribution)), 0.1);
+  const mid = left + (width - left - right) / 2, half = (width - left - right) / 2;
+  const chart = svg("svg", {viewBox: `0 0 ${width} ${height}`, width: "100%", role: "img",
+                            "aria-label": "Main reasons, as SHAP values in log-odds"});
+  chart.append(svg("line", {x1: mid, x2: mid, y1: 0, y2: height - 22, stroke: "var(--axis)"}));
+  reasons.forEach((r, i) => {
+    const y = i * row + 6, w = Math.max(2, Math.abs(r.contribution) / max * half);
+    const x = r.contribution > 0 ? mid : mid - w;
+    const label = `${NAMES[r.feature] || r.feature}: ${typeof r.value === "number" ? r.value.toLocaleString("en") : r.value}`;
+    chart.append(svg("text", {x: left - 10, y: y + 15, "text-anchor": "end", class: "label-strong"}, label));
+    const bar = svg("rect", {x, y: y + 2, width: w, height: row - 12, rx: 4,
+                             fill: r.contribution > 0 ? "var(--red)" : "var(--blue)"});
+    chart.append(bar);
+    const value = (r.contribution > 0 ? "+" : "") + r.contribution.toFixed(2);
+    chart.append(svg("text", r.contribution > 0 ? {x: mid + w + 6, y: y + 15} : {x: mid - w - 6, y: y + 15, "text-anchor": "end"}, value));
+    const hit = svg("rect", {x: 0, y, width, height: row, fill: "transparent"});
+    hit.addEventListener("mousemove", e => showTip(e, [label, `${r.effect} the risk by ${Math.abs(r.contribution).toFixed(3)} log-odds`]));
+    hit.addEventListener("mouseleave", hideTip);
+    chart.append(hit);
+  });
+  chart.append(svg("text", {x: mid - 6, y: height - 6, "text-anchor": "end"}, "← lowers the risk"));
+  chart.append(svg("text", {x: mid + 6, y: height - 6}, "raises the risk →"));
+  return chart;
+}
+
+function list(title, items) {
+  const fragment = document.createDocumentFragment();
+  if (!items.length) return fragment;
+  fragment.append(el("h3", {}, title));
+  const ul = el("ul");
+  items.forEach(item => ul.append(el("li", {}, item)));
+  fragment.append(ul);
+  return fragment;
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const box = document.getElementById("result"), button = form.querySelector("button.primary");
+  button.disabled = true; button.textContent = "Analyzing…";
+  try {
+    const result = await getJSON("/analyze", {method: "POST", headers: {"Content-Type": "application/json"},
+                                              body: JSON.stringify(customer())});
+    const [color, riskLabel] = RISK[result.risk];
+    const hero = el("div", {class: "hero"});
+    const badge = el("span", {class: "badge"});
+    badge.append(el("i", {class: "dot", style: `background:${color}`}), riskLabel);
+    hero.append(el("span", {class: "number"}, pct(result.churn_probability)), el("span", {class: "muted"}, "probability of leaving"), badge);
+    const verdict = el("p", {class: "muted"}, result.will_churn ? "Predicted to leave." : "Predicted to stay.");
+    const analysis = el("div", {class: "analysis"});
+    analysis.append(el("h3", {}, "Summary"), el("p", {style: "margin:0"}, result.analysis.summary),
+                    list("Why", result.analysis.drivers), list("What could keep them", result.analysis.retention_actions),
+                    list("Caveats", result.analysis.caveats));
+    const source = el("div", {class: "source"},
+      result.source === "rules" ? `Written by rules, not by an LLM. ${result.note || ""}` : `Written by ${result.source} from the facts above.`);
+    box.replaceChildren(hero, verdict, el("p", {class: "chart-title"}, "Main reasons (SHAP values, log-odds)"),
+                        reasonsChart(result.reasons), analysis, source);
+  } catch (error) {
+    box.replaceChildren(el("p", {class: "error"}, "The analysis failed: " + error.message));
+  } finally {
+    button.disabled = false; button.textContent = "Analyze";
+  }
+});
+
+// A simulated year
+function decision(row) {
+  if (row.outcome === "NO_DRIFT") return "No drift: kept the champion";
+  const why = row.reasons ? `Retrained (${row.reasons}). ` : "";
+  return why + (row.gate || row.outcome);
+}
+
+function yearCharts(rows, threshold) {
+  const width = 960, left = 48, right = 16, top = 12, plot = 170, bottom = 26, n = rows.length;
+  const step = (width - left - right) / n, xc = i => left + step * (i + 0.5);
+
+  function frame(yMin, yMax, ticks, format) {
+    const chart = svg("svg", {viewBox: `0 0 ${width} ${top + plot + bottom}`, width: "100%", style: "min-width:640px"});
+    const y = v => top + plot - (v - yMin) / (yMax - yMin) * plot;
+    rows.forEach((r, i) => { if (r.shocked) chart.append(svg("rect", {x: left + step * i, y: top, width: step, height: plot, fill: "var(--band)"})); });
+    ticks.forEach(t => {
+      chart.append(svg("line", {x1: left, x2: width - right, y1: y(t), y2: y(t), stroke: "var(--grid)"}));
+      chart.append(svg("text", {x: left - 8, y: y(t) + 4, "text-anchor": "end"}, format(t)));
+    });
+    chart.append(svg("line", {x1: left, x2: width - right, y1: top + plot, y2: top + plot, stroke: "var(--axis)"}));
+    rows.forEach((r, i) => chart.append(svg("text", {x: xc(i), y: top + plot + 18, "text-anchor": "middle"}, r.month)));
+    return [chart, y];
+  }
+
+  // F1 line
+  const f1s = rows.map(r => r.batch_f1);
+  const [f1Chart, yF1] = frame(0.5, 0.75, [0.5, 0.55, 0.6, 0.65, 0.7, 0.75], v => v.toFixed(2));
+  f1Chart.append(svg("polyline", {points: rows.map((r, i) => `${xc(i)},${yF1(r.batch_f1)}`).join(" "),
+                                  fill: "none", stroke: "var(--blue)", "stroke-width": 2}));
+  rows.forEach((r, i) => {
+    f1Chart.append(svg("circle", {cx: xc(i), cy: yF1(r.batch_f1), r: 4.5, fill: "var(--blue)", stroke: "var(--surface)", "stroke-width": 2}));
+    if (r.challenger !== null && r.outcome === "PROMOTED")
+      f1Chart.append(svg("text", {x: xc(i), y: yF1(r.batch_f1) - 10, "text-anchor": "middle", class: "label-strong"}, "▲"));
+    const hit = svg("rect", {x: left + step * i, y: top, width: step, height: plot, fill: "transparent"});
+    hit.addEventListener("mousemove", e => showTip(e, [`${r.month}${r.shocked ? " (shock)" : ""}`,
+      `Champion version ${r.champion}: F1 ${r.batch_f1.toFixed(3)} on this month's customers`, decision(r)]));
+    hit.addEventListener("mouseleave", hideTip);
+    f1Chart.append(hit);
+  });
+  document.getElementById("f1-chart").replaceChildren(f1Chart);
+
+  // PSI bars
+  const maxPsi = Math.max(0.2, ...rows.map(r => r.top_psi));
+  const psiTicks = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3].filter(t => t <= maxPsi + 1e-9);
+  const [psiChart, yPsi] = frame(0, maxPsi * 1.12, psiTicks, v => v.toFixed(2));  // room for the labels
+  rows.forEach((r, i) => {
+    const barWidth = Math.min(28, step * 0.5), h = top + plot - yPsi(r.top_psi);
+    psiChart.append(svg("rect", {x: xc(i) - barWidth / 2, y: yPsi(r.top_psi), width: barWidth, height: Math.max(h, 1), rx: 4, fill: "var(--blue)"}));
+    psiChart.append(svg("text", {x: xc(i), y: yPsi(r.top_psi) - 5, "text-anchor": "middle"}, r.top_psi_column));
+    const hit = svg("rect", {x: left + step * i, y: top, width: step, height: plot, fill: "transparent"});
+    hit.addEventListener("mousemove", e => showTip(e, [`${r.month}`, `Highest PSI: ${r.top_psi_column} ${r.top_psi.toFixed(3)}`]));
+    hit.addEventListener("mouseleave", hideTip);
+    psiChart.append(hit);
+  });
+  if (threshold !== null && threshold <= maxPsi) {
+    psiChart.append(svg("line", {x1: left, x2: width - right, y1: yPsi(threshold), y2: yPsi(threshold),
+                                 stroke: "var(--ink-2)", "stroke-dasharray": "5 4"}));
+  }
+  document.getElementById("psi-chart").replaceChildren(psiChart);
+
+  // Table
+  const body = document.querySelector("#year-table tbody");
+  body.replaceChildren(...rows.map(r => {
+    const tr = el("tr");
+    [r.month, r.shocked ? "yes" : "", "v" + r.champion, r.batch_f1.toFixed(3),
+     `${r.top_psi_column} ${r.top_psi.toFixed(3)}`, decision(r)].forEach(v => tr.append(el("td", {}, v)));
+    return tr;
+  }));
+}
+
+async function loadYear(threshold) {
+  try {
+    yearCharts(await getJSON("/demo/timeline"), threshold);
+  } catch (error) {
+    const tr = el("tr");
+    tr.append(el("td", {colspan: 6, class: "muted"}, "No simulated year in this deployment (churnguard demo-prepare)."));
+    document.querySelector("#year-table tbody").replaceChildren(tr);
+  }
+}
+
+// Monitoring
+async function loadMonitoring() {
+  const box = document.getElementById("mon-tiles");
+  try {
+    const m = await getJSON("/monitoring");
+    const q = m.quality || {}, drift = m.data_drift || {}, share = m.leaver_share || {};
+    const flagged = drift.retrain_on || [];
+    box.replaceChildren(
+      tile("Customers checked", (m.rows || 0).toLocaleString("en"), (m.new_files || []).join(", ")),
+      tile("Drift found", flagged.length ? flagged.length + " signal" + (flagged.length > 1 ? "s" : "") : "none", flagged.join(", ")),
+      tile("Champion F1", q.new_files ? q.new_files.f1.toFixed(3) : "n/a", q.test_data ? `vs ${q.test_data.f1.toFixed(3)} on test data` : ""),
+      tile("Customers who left", share.new_files !== undefined ? pct(share.new_files) : "n/a",
+           share.training !== undefined ? `vs ${pct(share.training)} in training` : ""),
+      tile("Decision", m.challenger_version ? "Retrained" : "Kept", m.decision || ""),
+    );
+    return drift.psi_threshold ?? null;
+  } catch (error) {
+    box.replaceChildren(el("div", {class: "tile muted"}, "No monitoring report yet."));
+    return null;
+  }
+}
+
+fill("risk");
+loadModel();
+loadMonitoring().then(loadYear);
+</script>
+</body>
+</html>
