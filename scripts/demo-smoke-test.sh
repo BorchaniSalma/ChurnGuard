@@ -16,9 +16,12 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 api=http://127.0.0.1:8001
-curl -fsS --noproxy '*' $api/ | grep -q "<title>ChurnGuard"
+# Whole responses first: grep -q stops reading early, and curl would fail on the closed pipe
+page=$(curl -fsS --noproxy '*' $api/)
+[[ $page == *"<title>ChurnGuard"* ]]
 test "$(curl -fsS --noproxy '*' $api/demo/timeline | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 12
-curl -fsS --noproxy '*' $api/monitoring/report | grep -qi "<html"
+report=$(curl -fsS --noproxy '*' $api/monitoring/report)
+[[ ${report,,} == *"<html"* ]]
 curl -fsS --noproxy '*' -X POST $api/analyze -H 'Content-Type: application/json' -d '{
   "CreditScore": 619, "Geography": "Germany", "Gender": "Female", "Age": 58, "Tenure": 2, "Balance": 120000,
   "NumOfProducts": 3, "HasCrCard": 1, "IsActiveMember": 0, "EstimatedSalary": 101348.88}' \
