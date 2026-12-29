@@ -9,15 +9,18 @@ only when it changes, so a newly promoted model is served without a restart.
 """
 
 import logging
+import time
 from contextlib import asynccontextmanager
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from churnguard import __version__, diagnostics, reports
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
+from churnguard.metrics import ServiceMetrics
 from churnguard.preprocessing import encode_categoricals
 from churnguard.registry import ChampionCache, NoChampionError, Registry
 from churnguard.schemas import ModelInfo, Prediction, PredictionRequest, PredictionResponse
@@ -34,12 +37,15 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     """
     s = settings or get_settings()
     champion = ChampionCache(registry or Registry.from_settings(s))
+    metrics = ServiceMetrics(s.reports_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Load the model before the first request, not during it
         try:
-            logger.info("Serving champion version %d", champion.get().version)
+            version = champion.get().version
+            metrics.champion.set(version)
+            logger.info("Serving champion version %d", version)
         except NoChampionError as e:
             logger.warning("%s", e)
         yield
@@ -50,6 +56,21 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         summary="Predicts which bank customers are about to leave, with the champion model of the registry.",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def count_requests(request: Request, call_next):
+        started = time.perf_counter()
+        response = await call_next(request)
+        # The route's template (/predict), never the raw path: unknown paths
+        # would otherwise make a new time series each
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        metrics.observe_request(request.method, route, response.status_code, started)
+        return response
+
+    @app.get("/metrics", tags=["operations"], include_in_schema=False)
+    def prometheus_metrics() -> Response:
+        """Metrics for Prometheus: the service's, and the latest monitoring report's."""
+        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
 
     @app.exception_handler(NoChampionError)
     def no_champion(request: Request, error: NoChampionError) -> JSONResponse:
@@ -73,6 +94,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         features = encode_categoricals(rows)[list(current.model.feature_names_in_)]
         probabilities = current.model.predict_proba(features)[:, 1]
         decisions = current.model.predict(features)
+        metrics.observe_predictions(probabilities, decisions, current.version)
         return PredictionResponse(
             model_version=current.version,
             threshold=round(float(current.model.best_threshold_), 4),

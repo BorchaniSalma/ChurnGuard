@@ -144,6 +144,12 @@ def write_reports(settings: Settings, champion: ModelVersion, new_files: list[st
             "evidently": _column_drift(drift),
         },
         "quality": {"test_data": evaluate(champion.model, test), "new_files": evaluate(champion.model, new)},
+        # The drift measures miss a rise of churn (decision 0019): the share
+        # of leavers, for the alert on it (decision 0020)
+        "leaver_share": {
+            "training": round(float(training[TARGET_COLUMN].mean()), 4),
+            "new_files": round(float(new[TARGET_COLUMN].mean()), 4),
+        },
         "reports": {"data_drift": DRIFT_REPORT, "quality": QUALITY_REPORT},
     }
     (folder / SUMMARY_FILE).write_text(json.dumps(summary, indent=2))

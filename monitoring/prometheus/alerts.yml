@@ -1,0 +1,67 @@
+# Alert rules on ChurnGuard's metrics (see src/churnguard/metrics.py).
+# Each threshold is the one the loop uses, or measured: see
+# docs/decisions/0020-prometheus-and-grafana.md. Tested by alerts_test.yml
+# (promtool test rules), which CI runs.
+groups:
+  - name: churnguard-service
+    rules:
+      - alert: ChurnGuardAPIDown
+        expr: up{job="churnguard-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The ChurnGuard API does not answer Prometheus.
+
+      - alert: ChurnGuardServerErrors
+        # More than 5% of requests answered with a server error, over 5 minutes
+        expr: |
+          sum(rate(churnguard_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(churnguard_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests fail with a server error."
+
+      - alert: ChurnGuardSlowPredictions
+        # 95% of /predict calls should answer within a second (1,000 customers take about 0.05 s)
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(churnguard_http_request_duration_seconds_bucket{route="/predict"}[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "95% of predictions take up to {{ $value | humanizeDuration }}."
+
+  - name: churnguard-model
+    rules:
+      - alert: ChurnGuardDataDrift
+        # The same rule as the loop's: a column's PSI at the threshold
+        expr: max by (column) (churnguard_monitoring_psi) >= on() group_left() churnguard_monitoring_psi_threshold
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.column }} has drifted (PSI {{ $value | printf \"%.3f\" }}): the loop retrains."
+
+      - alert: ChurnGuardChurnRateRise
+        # The drift measures miss it (decision 0019). 5 points: 3 standard
+        # deviations of a normal month of 600 customers (0.2% of them reach it)
+        expr: |
+          churnguard_monitoring_leaver_share{data="new_files"}
+            - on() churnguard_monitoring_leaver_share{data="training"} >= 0.05
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} more customers left than in the champion's training data."
+
+      - alert: ChurnGuardModelQualityDrop
+        # The loop's f1_tolerance: F1 on the new files 0.05 below F1 on the test data
+        expr: |
+          churnguard_monitoring_f1{data="new_files"}
+            < on() churnguard_monitoring_f1{data="test_data"} - 0.05
+        labels:
+          severity: warning
+        annotations:
+          summary: "The champion's F1 on the new customers is {{ $value | printf \"%.3f\" }}."

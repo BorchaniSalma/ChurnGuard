@@ -1,6 +1,6 @@
 # ChurnGuard: ML model monitoring and re-deployment
 
-**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse, on the test data and on new customers held out from its training. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. `docker compose up` starts the whole platform: MLflow server, Prefect server, API and scheduler.
+**An automated monitoring loop for a deployed ML model.** It ingests new data, checks whether the production model has drifted, and if so trains a challenger, which replaces the champion only if a promotion gate finds it is not worse, on the test data and on new customers held out from its training. Every model is tracked in an MLflow registry with its metrics and lineage. Predictions are served by a FastAPI service that validates every request against the data contract, and Prefect runs the loop on a schedule. Prometheus watches the API and the latest monitoring report, with tested alert rules, and Grafana shows both on one dashboard. `docker compose up` starts the whole platform: MLflow server, Prefect server, API, scheduler, Prometheus and Grafana.
 
 [![CI](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/ci.yml)
 [![Secret scan](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml/badge.svg)](https://github.com/BorchaniSalma/ChurnGuard/actions/workflows/gitleaks.yml)
@@ -62,7 +62,7 @@ The folders are set in [`churnguard.toml`](churnguard.toml), and any of them can
 
 ## Architecture
 
-`docker compose up` runs five services from the same image, so clients and servers always share the same MLflow and Prefect versions:
+`docker compose up` runs seven services. The first five come from the ChurnGuard image, so clients and servers always share the same MLflow and Prefect versions; Prometheus and Grafana are their official images:
 
 ```mermaid
 flowchart LR
@@ -73,6 +73,8 @@ flowchart LR
         mlflow[MLflow server<br/>runs, registry, model files<br/>:5000]
         api[API<br/>FastAPI :8000]
         bootstrap[bootstrap<br/>first model, once]
+        prometheus[Prometheus<br/>metrics, alert rules<br/>:9090]
+        grafana[Grafana<br/>dashboard<br/>:3000]
     end
     prefect -- runs due --> scheduler
     scheduler -- states and logs --> prefect
@@ -80,9 +82,13 @@ flowchart LR
     bootstrap -- version 1 --> mlflow
     api -- champion alias --> mlflow
     client([client]) -- POST /predict --> api
+    scheduler -- monitoring report --> reports[(reports/)]
+    reports --> api
+    prometheus -- scrapes /metrics --> api
+    grafana -- queries --> prometheus
 ```
 
-The registry and the Prefect database are Docker volumes; `data/` and `reports/` are this folder's. Ports are published on this machine only.
+The registry, the Prefect database and the Prometheus and Grafana data are Docker volumes; `data/` and `reports/` are this folder's. Ports are published on this machine only.
 
 ## Features
 
@@ -114,7 +120,11 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 - **Docker image:** one image runs every command (serving by default), built in two stages from `uv.lock`, without build tools, as a non-root user, with a health check. CI builds it and trains, promotes and serves a model in containers on every pull request.
 - **Orchestration with Prefect:** the monitoring loop and the diagnostics are Prefect flows, run every 10 minutes and every hour. Each step is a task, so the Prefect UI shows every run, how long each step took, its logs and what failed; the steps that talk to the registry are retried. The monitoring flow and `churnguard monitor` run the same step functions, so they always decide the same way.
 - **Whole platform in one command:** `docker compose up` starts an MLflow server (registry and model files, shared by every container), a Prefect server, the API and the scheduler, and trains a first model if there is none. CI starts it, drops a month of shock data, runs the monitoring flow and checks that a challenger was trained.
-- **No usage data sent:** MLflow, Prefect and Evidently telemetry are turned off, in the package and in the image.
+- **Metrics, alerts and a dashboard:** the API serves Prometheus metrics: requests, response times, customers scored, how many it predicted would leave and their churn probabilities, and, read from the latest monitoring report when Prometheus asks, the PSI and Evidently score of each column, the champion's F1 and the share of customers who left. Six alert rules (API down, server errors, slow predictions, data drift, a rise of churn, a drop of quality) use the loop's own thresholds or measured ones, and `promtool` tests them in CI with the numbers of the simulated shock. The rise of churn, which neither drift measure flags, has its own alert: 5 points above the training data, which 0.2% of normal months and 96% of shocked ones reach.
+
+  ![The Grafana dashboard after a month of simulated shock data: Balance has drifted, more customers leave, three alerts fire](docs/images/grafana-dashboard.png)
+  *The dashboard after `docker compose up`, one month of **simulated** shock data and a few minutes of generated prediction requests.*
+- **No usage data sent:** MLflow, Prefect, Evidently and Grafana telemetry are turned off, in the package, the image and compose.
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
 
@@ -130,6 +140,7 @@ The registry and the Prefect database are Docker volumes; `data/` and `reports/`
 | Packaging | Docker (multi-stage, non-root, health check) |
 | Reporting | matplotlib, seaborn |
 | Orchestration | Prefect (flows, tasks, retries, schedules), docker compose |
+| Observability | Prometheus (metrics, alert rules tested with promtool), Grafana |
 | Quality | uv, ruff, pre-commit, pytest + coverage (in parallel with pytest-xdist), Codecov, gitleaks, Dependabot, GitHub Actions |
 
 ## Results
@@ -195,7 +206,7 @@ cp data/reference/*.csv data/source/   # the data the first model is trained on
 docker compose up --build              # Ctrl+C to stop; add -d to run in the background
 ```
 
-Then open the API at http://localhost:8000/docs, MLflow at http://localhost:5000 and Prefect at http://localhost:4200. To watch the loop react, drop new data into `data/source/` (for example a month from `churnguard simulate`) and run the `monitor` deployment from the Prefect UI, or wait up to 10 minutes.
+Then open the API at http://localhost:8000/docs, MLflow at http://localhost:5000, Prefect at http://localhost:4200, the Grafana dashboard at http://localhost:3000 (read-only without signing in) and the alerts at http://localhost:9090/alerts. To watch the loop react, drop new data into `data/source/` (for example a month from `churnguard simulate`) and run the `monitor` deployment from the Prefect UI, or wait up to 10 minutes.
 
 The containers write to `data/` and `reports/` as user 1000. If `id -u` says otherwise, run `export CHURNGUARD_UID=$(id -u) CHURNGUARD_GID=$(id -g)` first. `docker compose down` stops everything and keeps the registry; `docker compose down -v` deletes it too. [`scripts/compose-smoke-test.sh`](scripts/compose-smoke-test.sh) runs the whole scenario in temporary folders and is what CI runs.
 
@@ -314,6 +325,7 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 | GET | `/summarystats` | Mean, median and standard deviation of each feature of the ingested data |
 | GET | `/diagnostics` | The latest diagnostics report (missing-data %, step timings, outdated packages); 404 before the first one |
 | GET | `/monitoring` | The summary of the latest monitoring report (drift of each column by PSI and by Evidently, quality, the loop's decision); 404 before the first one |
+| GET | `/metrics` | Metrics for Prometheus: requests, latency, predictions, and the latest monitoring report |
 
 A customer has the ten model features, with the column names of the data files. Each is checked against the data contract's ranges and categories, and a misspelt or extra field is an error: the answer is a 422 naming every bad field. With no champion yet, the model endpoints answer 503 with the commands to run.
 
@@ -354,11 +366,15 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── diagnostics.py       Latency, data integrity and dependency checks
 │   ├── reporting.py         Confusion matrix
 │   ├── reports.py           Monitoring reports (Evidently) and their summary
+│   ├── metrics.py           Prometheus metrics: the API's, and the latest report's
 │   ├── api.py               FastAPI service
 │   ├── schemas.py           API requests and answers (pydantic), from the data contract
 │   └── api_client.py        Calls every endpoint and saves the responses
 ├── docs/                    Roadmap, design decisions and step notes
-├── compose.yaml             The whole platform: MLflow, Prefect, bootstrap, API, scheduler
+├── compose.yaml             The whole platform: MLflow, Prefect, bootstrap, API, scheduler, Prometheus, Grafana
+├── monitoring/
+│   ├── prometheus/          Scrape configuration, alert rules and their tests
+│   └── grafana/             Data source, dashboard (JSON) and how Grafana loads them
 ├── Dockerfile               The image: every command and both servers
 ├── scripts/                 Smoke tests of the image and of the whole platform (run in CI)
 ├── data/
