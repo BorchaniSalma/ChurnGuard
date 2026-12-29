@@ -31,8 +31,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 | 7 | **Judge on new customers:** when the loop retrains, part of the new customers is held out, and the gate compares challenger and champion on them as well as on the test data; recency weighting measured and not adopted | Done ([note](steps/07-judge-on-new-customers.md)) |
 | 8 | **Drift and quality reports:** for every run with new data, Evidently's data drift and classification reports and a JSON summary with the PSI and the decision, shown in the Prefect UI and served by the API; PSI stays the trigger | Done ([note](steps/08-drift-reports.md)) |
 | 9 | **Metrics and dashboard:** Prometheus metrics from the API and from the latest monitoring report, six alert rules tested with promtool (including a rise of churn), a Grafana dashboard, all in docker compose | Done ([note](steps/09-metrics-dashboard.md)) |
-| 10 | **Fairness in the gate:** recall by gender and by country (fairlearn); a challenger whose recall gap between groups is more than 0.06 wider than the champion's is rejected, a tolerance measured on 132 pairs of models | In review ([note](steps/10-fairness-gate.md)) |
-| 11 | **Explanations:** SHAP values for each prediction, served by the API | Planned |
+| 10 | **Fairness in the gate:** recall by gender and by country (fairlearn); a challenger whose recall gap between groups is more than 0.06 wider than the champion's is rejected, a tolerance measured on 132 pairs of models | Done ([note](steps/10-fairness-gate.md)) |
+| 11 | **Explanations:** `POST /explain` gives each customer's main reasons (SHAP values, checked to add up to the model's score); each version records its feature importance; categories now split as numbers, the only way SHAP explains them exactly | In review ([note](steps/11-shap-explanations.md)) |
 | 12 | **CI gate:** a pull request fails if it lowers model quality | Planned |
 
 Step 7 comes first because the gate is what every later step relies on: the fairness checks join it, and the CI gate reuses it.
