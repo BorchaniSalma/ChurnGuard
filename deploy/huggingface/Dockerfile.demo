@@ -1,0 +1,13 @@
+
+# The public demo, appended to the project's Dockerfile by assemble.sh:
+# the same image, plus the reference data and a platform prepared at build
+# time (a first champion, a replayed simulated year, one monitored month),
+# so the Space starts in seconds. No secret is used here: the Anthropic API
+# key is a secret of the Space, read at run time.
+FROM runtime AS demo
+USER root
+RUN chown churnguard:churnguard /app
+USER churnguard
+COPY --chown=churnguard:churnguard data/reference data/reference
+COPY --chown=churnguard:churnguard data/test data/test
+RUN churnguard demo-prepare
