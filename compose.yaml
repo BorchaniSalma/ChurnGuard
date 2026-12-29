@@ -20,7 +20,7 @@ x-churnguard: &churnguard
   volumes:
     - ${CHURNGUARD_DATA:-./data}:/app/data
     - ${CHURNGUARD_REPORTS:-./reports}:/app/reports
-  environment:
+  environment: &churnguard-environment
     CHURNGUARD_TRACKING_URI: http://mlflow:5000
     PREFECT_API_URL: http://prefect:4200/api
     PREFECT_LOGGING_EXTRA_LOGGERS: churnguard  # ChurnGuard's logs in the Prefect UI
@@ -81,6 +81,12 @@ services:
   api:
     <<: *churnguard
     command: ["serve", "--host", "0.0.0.0"]
+    environment:
+      <<: *churnguard-environment
+      # The risk analyst (POST /analyze) writes with Claude when this is set,
+      # by rules otherwise. Never write the key here: export it before
+      # `docker compose up`
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - 127.0.0.1:8000:8000
     restart: unless-stopped

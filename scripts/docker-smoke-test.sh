@@ -53,4 +53,8 @@ curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:8000/explain?top=2' -H 'Conten
                  "Balance": 120000, "NumOfProducts": 3, "HasCrCard": 1, "IsActiveMember": 0,
                  "EstimatedSalary": 101348.88}]}'
 echo
+curl -fsS --noproxy '*' -X POST http://127.0.0.1:8000/analyze -H 'Content-Type: application/json' -d '{
+  "CreditScore": 619, "Geography": "Germany", "Gender": "Female", "Age": 58, "Tenure": 2, "Balance": 120000,
+  "NumOfProducts": 3, "HasCrCard": 1, "IsActiveMember": 0, "EstimatedSalary": 101348.88}'
+echo
 echo "Smoke test passed"

@@ -46,3 +46,11 @@ max_iter = 117
 max_leaf_nodes = 13
 min_samples_leaf = 16
 l2_regularization = 0.0051
+
+# The LLM risk analyst of POST /analyze (src/churnguard/analyst.py). It needs
+# ANTHROPIC_API_KEY in the environment; without it, analyses are written by
+# rules and say so. The daily limit caps the cost of a public demo.
+[analyst]
+model = "claude-haiku-5-5"
+daily_limit = 200
+effort = "low"

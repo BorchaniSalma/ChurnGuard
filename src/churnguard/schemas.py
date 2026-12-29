@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from churnguard.analyst import Analysis
 from churnguard.contract import AGE, CREDIT_SCORE, NUM_OF_PRODUCTS, TENURE
 
 MAX_CUSTOMERS_PER_REQUEST = 1000
@@ -94,6 +95,19 @@ class ExplanationResponse(BaseModel):
     threshold: float
     base_score: float = Field(description="Score of an average customer, in log-odds")
     explanations: list[Explanation] = Field(description="One per customer, in the order sent")
+
+
+class AnalysisResponse(BaseModel):
+    model_version: int
+    churn_probability: float
+    will_churn: bool
+    risk: Literal["high", "medium", "low"] = Field(
+        description="Set from the prediction, not by the LLM: high if predicted to leave, medium from a 20% probability"
+    )
+    reasons: list[Reason] = Field(description="The five features that moved the score most (SHAP)")
+    analysis: Analysis
+    source: str = Field(description='The Claude model that wrote the analysis, or "rules" when no LLM was used')
+    note: str | None = Field(description="Why the analysis was written by rules, if it was")
 
 
 class ModelInfo(BaseModel):
