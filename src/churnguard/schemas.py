@@ -73,6 +73,29 @@ class PredictionResponse(BaseModel):
     predictions: list[Prediction] = Field(description="One per customer, in the order sent")
 
 
+class Reason(BaseModel):
+    feature: str
+    value: str | int | float = Field(description="The customer's value of this feature, as sent")
+    contribution: float = Field(
+        description="SHAP value in log-odds: how much this feature moves the customer's score "
+        "away from an average customer's (positive: more likely to leave)"
+    )
+    effect: Literal["raises", "lowers"] = Field(description="Whether it raises or lowers the risk of leaving")
+
+
+class Explanation(BaseModel):
+    churn_probability: float
+    will_churn: bool
+    reasons: list[Reason] = Field(description="The features that moved the score most, largest first")
+
+
+class ExplanationResponse(BaseModel):
+    model_version: int
+    threshold: float
+    base_score: float = Field(description="Score of an average customer, in log-odds")
+    explanations: list[Explanation] = Field(description="One per customer, in the order sent")
+
+
 class ModelInfo(BaseModel):
     version: int
     threshold: float

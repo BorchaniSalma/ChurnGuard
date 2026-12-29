@@ -11,19 +11,29 @@ only when it changes, so a newly promoted model is served without a restart.
 import logging
 import time
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from churnguard import __version__, diagnostics, reports
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
+from churnguard.explain import ExplainerCache, ExplanationError
 from churnguard.metrics import ServiceMetrics
 from churnguard.preprocessing import encode_categoricals
 from churnguard.registry import ChampionCache, NoChampionError, Registry
-from churnguard.schemas import ModelInfo, Prediction, PredictionRequest, PredictionResponse
+from churnguard.schemas import (
+    Explanation,
+    ExplanationResponse,
+    ModelInfo,
+    Prediction,
+    PredictionRequest,
+    PredictionResponse,
+    Reason,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +48,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     s = settings or get_settings()
     champion = ChampionCache(registry or Registry.from_settings(s))
     metrics = ServiceMetrics(s.reports_dir)
+    explainers = ExplainerCache()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -76,6 +87,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     def no_champion(request: Request, error: NoChampionError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=503)
 
+    @app.exception_handler(ExplanationError)
+    def cannot_explain(request: Request, error: ExplanationError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(error)})
+
     @app.get("/health", tags=["operations"])
     def health() -> dict[str, str]:
         """The process is up. Says nothing about the model: see /ready."""
@@ -102,6 +117,41 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 Prediction(churn_probability=round(float(p), 4), will_churn=bool(d))
                 for p, d in zip(probabilities, decisions, strict=True)
             ],
+        )
+
+    @app.post("/explain", tags=["model"])
+    def explain(
+        request: PredictionRequest,
+        top: Annotated[int, Query(ge=1, le=10, description="Reasons per customer")] = 3,
+    ) -> ExplanationResponse:
+        """The prediction for each customer and the features that drove it (SHAP values)."""
+        current = champion.get()
+        sent = [customer.model_dump() for customer in request.customers]
+        features = encode_categoricals(pd.DataFrame(sent))[list(current.model.feature_names_in_)]
+        explainer = explainers.get(current)
+        contributions = explainer.contributions(features)
+        probabilities = current.model.predict_proba(features)[:, 1]
+        decisions = current.model.predict(features)
+        explanations = []
+        for i, (probability, decision) in enumerate(zip(probabilities, decisions, strict=True)):
+            largest = contributions.iloc[i].abs().sort_values(ascending=False).index[:top]
+            reasons = [
+                Reason(
+                    feature=name,
+                    value=sent[i][name],
+                    contribution=round(float(contributions.iloc[i][name]), 4),
+                    effect="raises" if contributions.iloc[i][name] > 0 else "lowers",
+                )
+                for name in largest
+            ]
+            explanations.append(
+                Explanation(churn_probability=round(float(probability), 4), will_churn=bool(decision), reasons=reasons)
+            )
+        return ExplanationResponse(
+            model_version=current.version,
+            threshold=round(float(current.model.best_threshold_), 4),
+            base_score=round(explainer.base_value, 4),
+            explanations=explanations,
         )
 
     @app.get("/model", tags=["model"])

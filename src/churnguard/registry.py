@@ -140,6 +140,7 @@ class Registry:
         trained_on: set[str],
         input_example: pd.DataFrame,
         figures: dict[str, Figure] | None = None,
+        documents: dict[str, dict] | None = None,
         tags: dict[str, str] | None = None,
     ) -> int:
         """Record a training run, register its model and make it the challenger.
@@ -156,6 +157,8 @@ class Registry:
             mlflow.log_text("".join(f"{name}\n" for name in sorted(trained_on)), TRAINED_ON_ARTIFACT)
             for name, figure in (figures or {}).items():
                 mlflow.log_figure(figure, name)
+            for name, document in (documents or {}).items():
+                mlflow.log_dict(document, name)
             # MLflow warns that integer columns cannot hold missing values; the
             # data contract already guarantees there are none.
             with warnings.catch_warnings():

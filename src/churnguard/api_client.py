@@ -23,8 +23,8 @@ def customers_from_csv(path: Path) -> list[dict]:
 
 def collect_api_report(client: httpx2.Client, test_data: Path, output_dir: Path) -> Path:
     """
-    Query /predict (with the first 1,000 test customers), /model, /summarystats
-    and /diagnostics.
+    Query /predict (with the first 1,000 test customers), /explain (with the
+    first 10), /model, /summarystats and /diagnostics.
 
     Args:
         client: An HTTP client whose base URL is the API, such as
@@ -46,6 +46,7 @@ def collect_api_report(client: httpx2.Client, test_data: Path, output_dir: Path)
 
     report = {
         "predict": call("POST", "/predict", json={"customers": customers_from_csv(test_data)[:1000]}),
+        "explain": call("POST", "/explain", json={"customers": customers_from_csv(test_data)[:10]}),
         "model": call("GET", "/model"),
         "summarystats": call("GET", "/summarystats"),
         # 404 until the diagnostics flow or `churnguard diagnose` has run: recorded as it is

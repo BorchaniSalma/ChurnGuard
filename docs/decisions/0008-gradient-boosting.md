@@ -1,6 +1,6 @@
 # 0008. Gradient boosting from scikit-learn, not LightGBM
 
-**Status:** accepted (step 3)
+**Status:** accepted (step 3); native categorical splits replaced by integer codes in [0022](0022-shap-explanations.md) (step 11)
 
 ## Context
 

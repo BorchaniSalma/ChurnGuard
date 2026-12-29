@@ -108,6 +108,13 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
   - **fairness:** on the test data, the gap between the best and the worst group's recall (the share of leavers it finds), by gender and by country, must not be more than 0.06 wider than the champion's. A missed leaver gets no retention offer, so recall is where unfairness costs a customer. A model trained on labels where half the Spanish leavers were recorded as staying kept its F1 within 0.014 of the champion's, but found 33% of Spanish leavers instead of 64%: only this check rejects it.
 
   Each tolerance is two standard deviations of the difference between two equally good models on that many customers. The decision and its numbers, and the recall of each group, are recorded on the version. `churnguard promote --force` overrides it, and says so in the record.
+- **Explanations:** `POST /explain` answers like `/predict`, with the reasons for each customer: the features that moved the score most, with the customer's value and whether it raises or lowers the risk (SHAP values, in log-odds). Every version also records which features drive it overall, as JSON and as a chart in MLflow. shap's fast tree explainer gave wrong values for scikit-learn's native category splits, silently: gender came out four times too important. The model now splits categories as numbers, which scores the same (F1 0.640 vs 0.639 over five seeds), and every explanation is checked to add up to the model's own score before it is returned.
+
+  ```json
+  {"churn_probability": 0.7882, "will_churn": true,
+   "reasons": [{"feature": "NumOfProducts", "value": 3, "contribution": 1.5127, "effect": "raises"},
+               {"feature": "Age", "value": 58, "contribution": 1.0021, "effect": "raises"}]}
+  ```
 - **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -134,7 +141,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
 
 | Area | Tools |
 |---|---|
-| Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera, fairlearn |
+| Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera, fairlearn, SHAP |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Monitoring | Evidently (data drift and classification reports), PSI |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
@@ -321,6 +328,7 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 | Method | Endpoint | Returns |
 |---|---|---|
 | POST | `/predict` with `{"customers": [...]}` (1 to 1,000) | Each customer's churn probability and decision, the threshold and the model version |
+| POST | `/explain` | The same, with each customer's main reasons (`?top=`, 1 to 10, default 3): feature, value, SHAP contribution, raises or lowers the risk. 409 if the champion predates decision 0022 |
 | GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
 | GET | `/health` | 200 while the process is up |
 | GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
@@ -361,6 +369,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── registry.py          MLflow registry: register, load, champion and challenger aliases
 │   ├── promotion.py         The promotion gate
 │   ├── fairness.py          Recall by gender and by country, for the gate
+│   ├── explain.py           SHAP values: each prediction's reasons, each version's feature importance
 │   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)

@@ -48,4 +48,9 @@ curl -fsS --noproxy '*' -X POST http://127.0.0.1:8000/predict -H 'Content-Type: 
                  "Balance": 120000, "NumOfProducts": 3, "HasCrCard": 1, "IsActiveMember": 0,
                  "EstimatedSalary": 101348.88}]}'
 echo
+curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:8000/explain?top=2' -H 'Content-Type: application/json' -d '{
+  "customers": [{"CreditScore": 619, "Geography": "Germany", "Gender": "Female", "Age": 58, "Tenure": 2,
+                 "Balance": 120000, "NumOfProducts": 3, "HasCrCard": 1, "IsActiveMember": 0,
+                 "EstimatedSalary": 101348.88}]}'
+echo
 echo "Smoke test passed"
