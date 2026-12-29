@@ -33,17 +33,18 @@ choices are in [decisions/](decisions/), and each step has a short note in
 | 9 | **Metrics and dashboard:** Prometheus metrics from the API and from the latest monitoring report, six alert rules tested with promtool (including a rise of churn), a Grafana dashboard, all in docker compose | Done ([note](steps/09-metrics-dashboard.md)) |
 | 10 | **Fairness in the gate:** recall by gender and by country (fairlearn); a challenger whose recall gap between groups is more than 0.06 wider than the champion's is rejected, a tolerance measured on 132 pairs of models | Done ([note](steps/10-fairness-gate.md)) |
 | 11 | **Explanations:** `POST /explain` gives each customer's main reasons (SHAP values, checked to add up to the model's score); each version records its feature importance; categories now split as numbers, the only way SHAP explains them exactly | Done ([note](steps/11-shap-explanations.md)) |
-| 12 | **CI gate:** CI trains the model from each pull request and applies the promotion gate against a committed baseline (F1, PR-AUC, recall gaps); a pull request that makes the model worse fails | In review ([note](steps/12-ci-quality-gate.md)) |
+| 12 | **CI gate:** CI trains the model from each pull request and applies the promotion gate against a committed baseline (F1, PR-AUC, recall gaps); a pull request that makes the model worse fails | Done ([note](steps/12-ci-quality-gate.md)) |
 
 Step 7 comes first because the gate is what every later step relies on: the fairness checks join it, and the CI gate reuses it.
 
 ## Phase 3: the AI-engineer layer and showcase
 
-- An LLM "risk analyst" that explains, from the SHAP values, why a customer is at risk
-  and suggests retention actions.
-- An incident agent that turns a drift report into a short incident note, with checks
-  that every number it writes comes from the report.
-- A live demo, a 2-minute video, an architecture diagram and a case study.
+| Step | What | Status |
+|---|---|---|
+| 13 | **LLM risk analyst:** `POST /analyze` writes a short analysis of one customer with Claude Haiku 5.5, from facts the platform gathers (prediction, SHAP reasons, latest monitoring report), in a fixed structure; by rules when there is no API key, and it says so; cached and capped per day | In review ([note](steps/13-llm-risk-analyst.md)) |
+| 14 | **Live demo:** a demo page and a deployment on Hugging Face Spaces, updated from GitHub Actions on every merge | Planned |
+| 15 | **Incident agent:** turns a drift report into a short incident note, with checks that every number it writes comes from the report | Planned |
+| 16 | **Showcase:** a 2-minute video, an architecture diagram and a case study | Planned |
 
 ## Known limitations
 
@@ -65,6 +66,7 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | ~~A rise of churn is not flagged as drift: in the shocked month, the share of customers who left goes from 20.3% to 27.7%, which gives a PSI of 0.03 (and 0.06 for Evidently), far below the 0.1 set for the features.~~ | Done in step 9: an alert at 5 points above the training data. It alerts; the loop does not retrain on it |
 | The fairness check compares each challenger with the champion only, so small widenings can add up: in one simulated year, the gap by country went from 0.165 to 0.269 over five promotions (none above 0.048 at once), partly because the shock changes who leaves. | A second check against the first model's gap, or an alert on the champion's gap |
 | The CI quality gate compares with the baseline committed on master. A change that moves the measures within the tolerances and does not update the baseline leaves it behind, so small losses could add up over several pull requests. | Fail when the baseline is stale, or update it automatically on master |
+| The risk analyst's answers from Claude have not been evaluated yet: the tests check what is sent and every fallback, not the quality of the writing. | An eval set of customers with the facts each analysis must state and must not state (gender- or country-based actions, invented numbers) |
 | Alerts are shown (Prometheus, Grafana) but not sent anywhere. | Alertmanager, with a receiver (email, Slack), when someone is on call |
 | Grafana's admin password is its default until the first sign-in, when Grafana asks for a new one. Ports are published on this machine only. | A password from a secret when deployed |
 | pandas is held at 2.3: Evidently 0.7.23, its newest release, does not import with pandas 3 (it uses a function pandas removed). Dependabot skips pandas 3. | Back to pandas 3 when Evidently supports it |

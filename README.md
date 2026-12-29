@@ -115,6 +115,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
    "reasons": [{"feature": "NumOfProducts", "value": 3, "contribution": 1.5127, "effect": "raises"},
                {"feature": "Age", "value": 58, "contribution": 1.0021, "effect": "raises"}]}
   ```
+- **LLM risk analyst:** `POST /analyze` takes one customer and returns the prediction, its five main reasons and a short written analysis for a relationship manager: a summary, the drivers in plain language, one to three retention actions and the caveats. The platform gathers the facts (prediction, SHAP reasons, latest monitoring report) and Claude Haiku 5.5 only writes about them, in a fixed structure; the risk level comes from the prediction, never from the LLM, and the prompt forbids actions based on gender or country. Without an `ANTHROPIC_API_KEY` the same structure is written by rules and the answer says so (`"source": "rules"`). Answers are cached and capped at 200 LLM calls a day (about $0.10); Prometheus counts analyses by source and the tokens used.
 - **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -143,6 +144,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
 | Area | Tools |
 |---|---|
 | Data and model | pandas, scikit-learn (gradient boosting, tuned threshold), Optuna, Pandera, fairlearn, SHAP |
+| LLM | Claude Haiku 5.5 through the Anthropic Python SDK (structured outputs) |
 | Model lifecycle | MLflow (tracking, model registry, aliases), skops |
 | Monitoring | Evidently (data drift and classification reports), PSI |
 | Package and settings | src-layout package (hatchling), Typer, pydantic-settings |
@@ -216,7 +218,7 @@ cp data/reference/*.csv data/source/   # the data the first model is trained on
 docker compose up --build              # Ctrl+C to stop; add -d to run in the background
 ```
 
-Then open the API at http://localhost:8000/docs, MLflow at http://localhost:5000, Prefect at http://localhost:4200, the Grafana dashboard at http://localhost:3000 (read-only without signing in) and the alerts at http://localhost:9090/alerts. To watch the loop react, drop new data into `data/source/` (for example a month from `churnguard simulate`) and run the `monitor` deployment from the Prefect UI, or wait up to 10 minutes.
+Then open the API at http://localhost:8000/docs, MLflow at http://localhost:5000, Prefect at http://localhost:4200, the Grafana dashboard at http://localhost:3000 (read-only without signing in) and the alerts at http://localhost:9090/alerts. For analyses written by Claude rather than by rules, export `ANTHROPIC_API_KEY` (an API key from the Claude Console) before `docker compose up`; it is passed to the API container only. To watch the loop react, drop new data into `data/source/` (for example a month from `churnguard simulate`) and run the `monitor` deployment from the Prefect UI, or wait up to 10 minutes.
 
 The containers write to `data/` and `reports/` as user 1000. If `id -u` says otherwise, run `export CHURNGUARD_UID=$(id -u) CHURNGUARD_GID=$(id -g)` first. `docker compose down` stops everything and keeps the registry; `docker compose down -v` deletes it too. [`scripts/compose-smoke-test.sh`](scripts/compose-smoke-test.sh) runs the whole scenario in temporary folders and is what CI runs.
 
@@ -330,6 +332,7 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 |---|---|---|
 | POST | `/predict` with `{"customers": [...]}` (1 to 1,000) | Each customer's churn probability and decision, the threshold and the model version |
 | POST | `/explain` | The same, with each customer's main reasons (`?top=`, 1 to 10, default 3): feature, value, SHAP contribution, raises or lowers the risk. 409 if the champion predates decision 0022 |
+| POST | `/analyze` | One customer: prediction, five main reasons, risk level and a written analysis (summary, drivers, retention actions, caveats); `source` says whether Claude or rules wrote it |
 | GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
 | GET | `/health` | 200 while the process is up |
 | GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
@@ -371,6 +374,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── promotion.py         The promotion gate
 │   ├── fairness.py          Recall by gender and by country, for the gate
 │   ├── explain.py           SHAP values: each prediction's reasons, each version's feature importance
+│   ├── analyst.py           The LLM risk analyst of /analyze, and its fallback by rules
 │   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)
