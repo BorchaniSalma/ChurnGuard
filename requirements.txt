@@ -303,7 +303,7 @@ narwhals==2.31.0
     #   scikit-learn
 nltk==3.10.4
     # via evidently
-numpy==2.4.6
+numpy==2.5.5
     # via
     #   churnguard
     #   contourpy
