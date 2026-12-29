@@ -20,8 +20,11 @@ annotated-doc==0.0.7
     #   typer
 annotated-types==0.9.0
     # via pydantic
+anthropic==2.25.0
+    # via churnguard
 anyio==4.16.0
     # via
+    #   anthropic
     #   fastapi
     #   httpx
     #   httpx2
@@ -125,7 +128,9 @@ docker==7.2.0
     #   mlflow
     #   prefect
 docstring-parser==0.18.0
-    # via cyclopts
+    # via
+    #   anthropic
+    #   cyclopts
 dynaconf==3.3.5
     # via evidently
 evidently==0.7.23
@@ -211,7 +216,9 @@ httpx==0.29.0
     #   litestar
     #   prefect
 httpx2==2.18.3
-    # via churnguard
+    # via
+    #   anthropic
+    #   churnguard
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
 huey==3.5.6
@@ -242,6 +249,8 @@ jinja2==3.1.6
     #   prefect
 jinja2-humanize-extension==0.4.1
     # via prefect
+jiter==0.21.0
+    # via anthropic
 joblib==1.6.0
     # via
     #   nltk
@@ -324,6 +333,7 @@ oauthlib==4.0.1
     # via requests-oauthlib
 opentelemetry-api==1.46.2
     # via
+    #   anthropic
     #   fastapi
     #   mlflow-skinny
     #   mlflow-tracing
@@ -414,6 +424,7 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
     # via cffi
 pydantic==2.14.4
     # via
+    #   anthropic
     #   evidently
     #   fastapi
     #   mlflow-skinny
@@ -560,6 +571,7 @@ smmap==5.0.3
     # via gitdb
 sniffio==1.3.1
     # via
+    #   anthropic
     #   asgi-lifespan
     #   litestar
     #   prefect
@@ -591,6 +603,7 @@ tqdm==4.70.2
     #   shap
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
+    #   anthropic
     #   httpcore2
     #   httpx2
 typeguard==4.7.0
@@ -605,6 +618,7 @@ typing-extensions==4.16.0
     #   aiohttp
     #   aiosignal
     #   alembic
+    #   anthropic
     #   anyio
     #   exceptiongroup
     #   fastapi

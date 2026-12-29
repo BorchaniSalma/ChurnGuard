@@ -30,3 +30,4 @@ edited after it is merged; a new record replaces it instead.
 | [0021](0021-fairness-in-the-gate.md) | Fairness in the promotion gate: recall gap by gender and by country | 10 |
 | [0022](0022-shap-explanations.md) | SHAP explanations, and categories split as numbers so they are exact | 11 |
 | [0023](0023-ci-quality-gate.md) | CI applies the promotion gate to every pull request, with PR-AUC | 12 |
+| [0024](0024-llm-risk-analyst.md) | An LLM risk analyst: one structured call to Claude Haiku 5.5 over facts the platform gathers | 13 |

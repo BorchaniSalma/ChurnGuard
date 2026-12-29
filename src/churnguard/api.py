@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from churnguard import __version__, diagnostics, reports
+from churnguard.analyst import Analyst, Facts, monitoring_facts
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
 from churnguard.explain import ExplainerCache, ExplanationError
@@ -26,6 +27,8 @@ from churnguard.metrics import ServiceMetrics
 from churnguard.preprocessing import encode_categoricals
 from churnguard.registry import ChampionCache, NoChampionError, Registry
 from churnguard.schemas import (
+    AnalysisResponse,
+    Customer,
     Explanation,
     ExplanationResponse,
     ModelInfo,
@@ -49,6 +52,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     champion = ChampionCache(registry or Registry.from_settings(s))
     metrics = ServiceMetrics(s.reports_dir)
     explainers = ExplainerCache()
+    analyst = Analyst(s.analyst.model, s.analyst.daily_limit, s.analyst.effort)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -126,7 +130,9 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     ) -> ExplanationResponse:
         """The prediction for each customer and the features that drove it (SHAP values)."""
         current = champion.get()
-        sent = [customer.model_dump() for customer in request.customers]
+        return explain_customers(current, [customer.model_dump() for customer in request.customers], top)
+
+    def explain_customers(current, sent: list[dict], top: int) -> ExplanationResponse:
         features = encode_categoricals(pd.DataFrame(sent))[list(current.model.feature_names_in_)]
         explainer = explainers.get(current)
         contributions = explainer.contributions(features)
@@ -152,6 +158,38 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             threshold=round(float(current.model.best_threshold_), 4),
             base_score=round(explainer.base_value, 4),
             explanations=explanations,
+        )
+
+    @app.post("/analyze", tags=["model"])
+    def analyze(customer: Customer) -> AnalysisResponse:
+        """
+        A short written analysis of one customer: why the model scores them as
+        it does and what could keep them, by Claude when an API key is set
+        (by rules otherwise; `source` says which).
+        """
+        current = champion.get()
+        explained = explain_customers(current, [customer.model_dump()], top=5)
+        one = explained.explanations[0]
+        facts = Facts(
+            customer=customer.model_dump(),
+            churn_probability=one.churn_probability,
+            will_churn=one.will_churn,
+            threshold=explained.threshold,
+            model_version=current.version,
+            reasons=[reason.model_dump() for reason in one.reasons],
+            monitoring=monitoring_facts(reports.latest_summary(s.reports_dir)),
+        )
+        result = analyst.analyze(facts)
+        metrics.observe_analysis(result.source, result.usage)
+        return AnalysisResponse(
+            model_version=current.version,
+            churn_probability=one.churn_probability,
+            will_churn=one.will_churn,
+            risk=facts.risk,
+            reasons=one.reasons,
+            analysis=result.analysis,
+            source=result.source,
+            note=result.note,
         )
 
     @app.get("/model", tags=["model"])

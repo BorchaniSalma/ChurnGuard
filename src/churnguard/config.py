@@ -52,6 +52,16 @@ class ModelSettings(BaseModel):
     random_state: int = 0
 
 
+class AnalystSettings(BaseModel):
+    """The LLM risk analyst of /analyze (analyst.py, decision 0024)."""
+
+    model: str = "claude-haiku-5-5"
+    # About 2,000 tokens in and 500 out per analysis: 200 a day cost about
+    # $0.10 with Claude Haiku 5.5
+    daily_limit: int = Field(200, ge=0)
+    effort: Literal["low", "medium", "high"] = "low"
+
+
 class Settings(BaseSettings):
     """Where the pipeline reads and writes its files."""
 
@@ -92,6 +102,7 @@ class Settings(BaseSettings):
     least this against the training data. 0.1 means the population shifted."""
 
     model: ModelSettings = ModelSettings()
+    analyst: AnalystSettings = AnalystSettings()
     """The model and its hyperparameters ([model] in churnguard.toml)."""
 
     promotion_tolerance: float = Field(0.03, ge=0, le=1)

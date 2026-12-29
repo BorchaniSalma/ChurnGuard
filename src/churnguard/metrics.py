@@ -114,6 +114,18 @@ class ServiceMetrics:
             registry=self.registry,
         )
         self.customers = Counter(f"{PREFIX}_customers_scored", "Customers scored by /predict.", registry=self.registry)
+        self.analyses = Counter(
+            f"{PREFIX}_analyses",
+            "Analyses written by /analyze, by source (a Claude model or rules).",
+            ["source"],
+            registry=self.registry,
+        )
+        self.llm_tokens = Counter(
+            f"{PREFIX}_llm_tokens",
+            "Tokens used by the risk analyst, by kind (input, output).",
+            ["kind"],
+            registry=self.registry,
+        )
         self.leavers = Counter(
             f"{PREFIX}_customers_predicted_to_leave",
             "Customers that /predict predicted would leave.",
@@ -129,6 +141,11 @@ class ServiceMetrics:
             f"{PREFIX}_champion_version", "Version of the model the API serves.", registry=self.registry
         )
         self.registry.register(MonitoringCollector(reports_dir))
+
+    def observe_analysis(self, source: str, usage: dict) -> None:
+        self.analyses.labels(source=source).inc()
+        for kind, tokens in usage.items():
+            self.llm_tokens.labels(kind=kind.removesuffix("_tokens")).inc(tokens)
 
     def observe_request(self, method: str, route: str, status: int, started: float) -> None:
         self.requests.labels(method, route, str(status)).inc()
