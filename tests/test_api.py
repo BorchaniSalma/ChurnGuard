@@ -151,7 +151,7 @@ def test_api_report_calls_every_endpoint(client, deployed):
     path = collect_api_report(client, deployed.test_data, deployed.reports_dir)
 
     report = json.loads(path.read_text())
-    assert set(report) == {"predict", "model", "summarystats", "diagnostics"}
+    assert set(report) == {"predict", "explain", "model", "summarystats", "diagnostics"}
     assert "churnguard diagnose" in report["diagnostics"]["detail"]  # no report yet: recorded, not an error
     assert len(report["predict"]["predictions"]) == 1000
 
