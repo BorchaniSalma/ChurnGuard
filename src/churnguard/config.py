@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     # gender or by country, is this much wider than the champion's
     # (decision 0021)
     fairness_tolerance: float = Field(0.06, ge=0, le=1)
+    # Continuous integration also fails if PR-AUC drops by more than this
+    # (two standard deviations between models trained on resampled data,
+    # decision 0023)
+    quality_pr_auc_tolerance: float = Field(0.02, ge=0, le=1)
     """Nor more than this below on the new customers held out from its
     training: F1 on a few hundred customers is noisier."""
 

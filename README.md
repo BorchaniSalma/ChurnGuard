@@ -134,6 +134,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
   ![The Grafana dashboard after a month of simulated shock data: Balance has drifted, more customers leave, three alerts fire](docs/images/grafana-dashboard.png)
   *The dashboard after `docker compose up`, one month of **simulated** shock data and a few minutes of generated prediction requests.*
 - **No usage data sent:** MLflow, Prefect, Evidently and Grafana telemetry are turned off, in the package, the image and compose.
+- **A pull request cannot make the model worse:** CI trains the model from the pull request's code and settings and applies the promotion gate to it, against [`quality-baseline.json`](quality-baseline.json), the measures of the model trained from `master`: F1 may not drop by more than 0.03, PR-AUC by more than 0.02, and no recall gap by gender or country may widen by more than 0.06. The job summary shows every measure before and after. Tried on real mistakes: dropping a feature (F1 −0.11) and under-training (F1 −0.05) fail; another seed passes. PR-AUC is judged because the tuned threshold hides under-training: trained for 2 rounds, a model lost 0.009 of F1 but 0.055 of PR-AUC. A change that improves the model on purpose runs `churnguard quality --update`, and the new measures show in its diff.
 - **Tests and CI:** a pytest suite with coverage (uploaded to Codecov) and a GitHub Actions workflow running ruff and pytest. gitleaks scans every push for secrets, and Dependabot keeps `uv.lock` and the actions up to date.
 - **Developer setup:** dependencies locked with uv, pre-commit hooks (ruff, uv-lock, gitleaks) and a dev container.
 
@@ -383,6 +384,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── schemas.py           API requests and answers (pydantic), from the data contract
 │   └── api_client.py        Calls every endpoint and saves the responses
 ├── docs/                    Roadmap, design decisions and step notes
+├── quality-baseline.json    Measures of the model trained from master: what CI judges a change against
 ├── compose.yaml             The whole platform: MLflow, Prefect, bootstrap, API, scheduler, Prometheus, Grafana
 ├── monitoring/
 │   ├── prometheus/          Scrape configuration, alert rules and their tests

@@ -52,6 +52,11 @@ class Comparison:
     challenger_f1: float
     champion_f1: float | None
     tolerance: float
+    measure: str = "F1"  # the continuous-integration gate also compares PR-AUC (quality.py)
+
+    @property
+    def label(self) -> str:
+        return self.data if self.measure == "F1" else f"{self.data} ({self.measure})"
 
     @property
     def worse(self) -> bool:
@@ -59,9 +64,9 @@ class Comparison:
 
     def __str__(self) -> str:
         if self.champion_f1 is None:
-            return f"on {self.data} ({self.rows}), challenger F1 {self.challenger_f1:.3f}, no champion"
+            return f"on {self.data} ({self.rows}), challenger {self.measure} {self.challenger_f1:.3f}, no champion"
         return (
-            f"on {self.data} ({self.rows}), challenger F1 {self.challenger_f1:.3f} "
+            f"on {self.data} ({self.rows}), challenger {self.measure} {self.challenger_f1:.3f} "
             f"vs champion {self.champion_f1:.3f}, tolerance {self.tolerance}"
         )
 
@@ -89,7 +94,7 @@ def gate(comparisons: list[Comparison], fairness: list[FairnessCheck] | None = N
         return GateDecision(True, "no champion yet", comparisons, fairness)
     detail = "; ".join(map(str, [*comparisons, *fairness]))
     problems = []
-    if worse := [c.data for c in comparisons if c.worse]:
+    if worse := [c.label for c in comparisons if c.worse]:
         problems.append(f"worse on {' and '.join(worse)}")
     if less_fair := [f.column for f in fairness if f.worse]:
         problems.append(f"less fair by {' and '.join(less_fair)}")

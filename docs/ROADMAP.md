@@ -32,8 +32,8 @@ choices are in [decisions/](decisions/), and each step has a short note in
 | 8 | **Drift and quality reports:** for every run with new data, Evidently's data drift and classification reports and a JSON summary with the PSI and the decision, shown in the Prefect UI and served by the API; PSI stays the trigger | Done ([note](steps/08-drift-reports.md)) |
 | 9 | **Metrics and dashboard:** Prometheus metrics from the API and from the latest monitoring report, six alert rules tested with promtool (including a rise of churn), a Grafana dashboard, all in docker compose | Done ([note](steps/09-metrics-dashboard.md)) |
 | 10 | **Fairness in the gate:** recall by gender and by country (fairlearn); a challenger whose recall gap between groups is more than 0.06 wider than the champion's is rejected, a tolerance measured on 132 pairs of models | Done ([note](steps/10-fairness-gate.md)) |
-| 11 | **Explanations:** `POST /explain` gives each customer's main reasons (SHAP values, checked to add up to the model's score); each version records its feature importance; categories now split as numbers, the only way SHAP explains them exactly | In review ([note](steps/11-shap-explanations.md)) |
-| 12 | **CI gate:** a pull request fails if it lowers model quality | Planned |
+| 11 | **Explanations:** `POST /explain` gives each customer's main reasons (SHAP values, checked to add up to the model's score); each version records its feature importance; categories now split as numbers, the only way SHAP explains them exactly | Done ([note](steps/11-shap-explanations.md)) |
+| 12 | **CI gate:** CI trains the model from each pull request and applies the promotion gate against a committed baseline (F1, PR-AUC, recall gaps); a pull request that makes the model worse fails | In review ([note](steps/12-ci-quality-gate.md)) |
 
 Step 7 comes first because the gate is what every later step relies on: the fairness checks join it, and the CI gate reuses it.
 
@@ -64,6 +64,7 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | The test data is never refreshed: after a lasting change, it describes customers who are no longer there. | With the month of each customer kept at ingestion |
 | ~~A rise of churn is not flagged as drift: in the shocked month, the share of customers who left goes from 20.3% to 27.7%, which gives a PSI of 0.03 (and 0.06 for Evidently), far below the 0.1 set for the features.~~ | Done in step 9: an alert at 5 points above the training data. It alerts; the loop does not retrain on it |
 | The fairness check compares each challenger with the champion only, so small widenings can add up: in one simulated year, the gap by country went from 0.165 to 0.269 over five promotions (none above 0.048 at once), partly because the shock changes who leaves. | A second check against the first model's gap, or an alert on the champion's gap |
+| The CI quality gate compares with the baseline committed on master. A change that moves the measures within the tolerances and does not update the baseline leaves it behind, so small losses could add up over several pull requests. | Fail when the baseline is stale, or update it automatically on master |
 | Alerts are shown (Prometheus, Grafana) but not sent anywhere. | Alertmanager, with a receiver (email, Slack), when someone is on call |
 | Grafana's admin password is its default until the first sign-in, when Grafana asks for a new one. Ports are published on this machine only. | A password from a secret when deployed |
 | pandas is held at 2.3: Evidently 0.7.23, its newest release, does not import with pandas 3 (it uses a function pandas removed). Dependabot skips pandas 3. | Back to pandas 3 when Evidently supports it |

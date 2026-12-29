@@ -39,6 +39,23 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
 
+  model-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Trains the model from this change's code and settings, and applies
+      # the promotion gate against quality-baseline.json (decision 0023)
+      - name: The model must not get worse
+        run: uv run churnguard quality --summary "$GITHUB_STEP_SUMMARY"
+
   alert-rules:
     runs-on: ubuntu-latest
     steps:
