@@ -20,15 +20,17 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from churnguard.artifacts import INGESTED_RECORD, MERGED_DATA, read_record
 from churnguard.config import ModelSettings, Settings
 from churnguard.drift import build_profile, monitored_columns
+from churnguard.explain import Explainer, importance_figure
 from churnguard.holdout import fingerprint, without
 from churnguard.preprocessing import split_features_target
 from churnguard.registry import Registry
 from churnguard.reporting import confusion_matrix_figure
-from churnguard.scoring import evaluate
+from churnguard.scoring import evaluate, labelled
 
 logger = logging.getLogger(__name__)
 
 CATEGORICAL_FEATURES = ["Geography", "Gender"]
+IMPORTANCE_ARTIFACT = "feature_importance.json"
 
 
 def build_estimator(m: ModelSettings) -> ClassifierMixin:
@@ -40,7 +42,10 @@ def build_estimator(m: ModelSettings) -> ClassifierMixin:
             max_leaf_nodes=m.max_leaf_nodes,
             min_samples_leaf=m.min_samples_leaf,
             l2_regularization=m.l2_regularization,
-            categorical_features=CATEGORICAL_FEATURES,  # handled natively, no one-hot needed
+            # Categories stay integer codes, split like numbers: native
+            # categorical splits score the same (F1 0.639 vs 0.640 over five
+            # seeds) but shap explains them wrongly (decision 0022)
+            categorical_features=None,
             random_state=m.random_state,
         )
     # A linear model needs one-hot categories and features on the same scale
@@ -98,6 +103,13 @@ def train_candidate(settings: Settings, registry: Registry, held_out: pd.DataFra
     new_metrics = evaluate(model, held_out) if held_out is not None else {}
 
     X, _ = split_features_target(data)
+    figures = {"confusion_matrix.png": confusion_matrix_figure(model, s.test_data)}
+    documents = {}
+    if s.model.kind == "gradient_boosting":
+        test_X, _ = labelled(s.test_data)
+        importance = Explainer(model).importance(test_X)
+        figures["feature_importance.png"] = importance_figure(importance)
+        documents[IMPORTANCE_ARTIFACT] = importance
     return registry.register(
         model,
         params=s.model.model_dump()
@@ -111,6 +123,7 @@ def train_candidate(settings: Settings, registry: Registry, held_out: pd.DataFra
         profile=build_profile(monitored_columns(data)),
         trained_on=read_record(s.ingested_dir / INGESTED_RECORD),
         input_example=X.head(5),
-        figures={"confusion_matrix.png": confusion_matrix_figure(model, s.test_data)},
+        figures=figures,
+        documents=documents,
         tags={"data_sha256": fingerprint(data)},
     )
