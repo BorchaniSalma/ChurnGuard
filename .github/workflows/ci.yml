@@ -91,3 +91,11 @@ jobs:
 
       - name: Run the whole platform with docker compose
         run: scripts/compose-smoke-test.sh
+
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and try the Hugging Face Space, as the deploy workflow assembles it
+        run: scripts/demo-smoke-test.sh
