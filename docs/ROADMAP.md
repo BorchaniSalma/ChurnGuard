@@ -42,7 +42,7 @@ Step 7 comes first because the gate is what every later step relies on: the fair
 | Step | What | Status |
 |---|---|---|
 | 13 | **LLM risk analyst:** `POST /analyze` writes a short analysis of one customer with Claude Haiku 5.5, from facts the platform gathers (prediction, SHAP reasons, latest monitoring report), in a fixed structure; by rules when there is no API key, and it says so; cached and capped per day | Done ([note](steps/13-llm-risk-analyst.md)) |
-| 14 | **Live demo:** a demo page served by the API (score a customer, its reasons and analysis, a replayed simulated year, the latest drift report), deployed to a Hugging Face Space from GitHub Actions on every merge; CI builds and tries the same Space on every pull request | In review ([note](steps/14-live-demo.md)) |
+| 14 | **Live demo:** a demo page served by the API (score a customer, its reasons and analysis, a replayed simulated year, the latest drift report), deployed on Render's free tier on every merge once CI passes; CI builds and tries the same image on every pull request | In review ([note](steps/14-live-demo.md)) |
 | 15 | **Incident agent:** turns a drift report into a short incident note, with checks that every number it writes comes from the report | Planned |
 | 16 | **Showcase:** a 2-minute video, an architecture diagram and a case study | Planned |
 

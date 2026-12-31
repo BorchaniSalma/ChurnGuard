@@ -1,6 +1,6 @@
 # 0025. A live demo on a Hugging Face Space, prepared at build time and deployed from GitHub Actions
 
-**Status:** accepted (step 14)
+**Status:** superseded by [0026](0026-demo-on-render.md): Docker Spaces became a paid feature. The page, build-time preparation and CI check stay.
 
 ## Context
 
