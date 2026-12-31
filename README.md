@@ -16,6 +16,8 @@ The model predicts customer churn (`Exited`) from bank-customer data with gradie
 
 ## Live demo
 
+**[churnguard-srfh.onrender.com](https://churnguard-srfh.onrender.com)** (free instance: if nobody has used it recently, the first visit takes about a minute to wake it up).
+
 The demo page ([`static/demo.html`](src/churnguard/static/demo.html), served by the API at `/`) lets anyone score a customer, read the SHAP reasons and the analyst's write-up, and follow the champion through a replayed simulated year: drift, retraining, and the gate's decisions, including a challenger rejected for being less fair. It runs on Render's free tier ([`render.yaml`](render.yaml)), redeployed on every merge once CI passes, from the same Dockerfile plus one stage that prepares the platform at build time ([`deploy/demo/`](deploy/demo/)). The free instance sleeps when nobody uses it, so the first visit can take a minute. Without an Anthropic API key in the service's environment, analyses are written by rules and say so.
 
 To run it locally:
