@@ -14,6 +14,10 @@ The model predicts customer churn (`Exited`) from bank-customer data with gradie
 
 > Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
 
+![ChurnGuard architecture: the monitoring loop, serving, and delivery](docs/images/architecture.svg)
+
+The [case study](docs/CASE_STUDY.md) tells the story and the five decisions that mattered most, with what was measured; the [video script](docs/VIDEO_SCRIPT.md) walks through the demo in two minutes.
+
 ## Live demo
 
 **[churnguard-srfh.onrender.com](https://churnguard-srfh.onrender.com)** (free instance: if nobody has used it recently, the first visit takes about a minute to wake it up).
@@ -417,7 +421,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 ├── Dockerfile               The image: every command and both servers
 ├── deploy/demo/             The demo image: its stage, and the Dockerfile generated from it
 ├── render.yaml              The demo on Render (Blueprint)
-├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI)
+├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI); the diagram's generator
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
 │   ├── test/                Held-out test data for scoring
