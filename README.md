@@ -129,6 +129,7 @@ The registry, the Prefect database and the Prometheus and Grafana data are Docke
                {"feature": "Age", "value": 58, "contribution": 1.0021, "effect": "raises"}]}
   ```
 - **LLM risk analyst:** `POST /analyze` takes one customer and returns the prediction, its five main reasons and a short written analysis for a relationship manager: a summary, the drivers in plain language, one to three retention actions and the caveats. The platform gathers the facts (prediction, SHAP reasons, latest monitoring report) and Claude Haiku 5.5 only writes about them, in a fixed structure; the risk level comes from the prediction, never from the LLM, and the prompt forbids actions based on gender or country. Without an `ANTHROPIC_API_KEY` the same structure is written by rules and the answer says so (`"source": "rules"`). Answers are cached and capped at 200 LLM calls a day (about $0.10); Prometheus counts analyses by source and the tokens used.
+- **Incident notes:** when the loop retrains, it writes a note for the team with the report: title, summary, what happened, impact, actions taken and follow-up, with a severity set by the code (critical when quality dropped and no better model replaced the champion). Claude writes it from the report's facts, then every number in the note is checked against the report: a draft with a number that is neither in the report nor a rounding of one (a made-up difference, date, version or "3x") is sent back once, naming them, and a second failure falls back to a note written by rules. `GET /monitoring/incident`, `churnguard incident`, the Prefect UI and the demo page show it.
 - **Safe model files:** models are saved with skops, which loads only the types on a reviewed list, instead of pickle, which runs whatever code a file contains. A test fails if a library update needs a type that has not been reviewed.
 - **Consistent preprocessing:** a single module ([`preprocessing.py`](src/churnguard/preprocessing.py)) handles cleaning, category encoding and feature selection. Training, scoring, diagnostics and the API all use it, so they always see the same features.
 - **Diagnostics:**
@@ -349,6 +350,7 @@ Interactive documentation, generated from the code, at http://127.0.0.1:8000/doc
 | GET | `/` | The demo page |
 | GET | `/demo/timeline` | The replayed simulated year of the demo, month by month (`churnguard demo-prepare`) |
 | GET | `/monitoring/report` | The latest Evidently data drift report, as an HTML page |
+| GET | `/monitoring/incident` | The incident note of the latest report, if that run retrained: severity, the note, who wrote it and whether its numbers needed a second draft |
 | GET | `/model` | The champion: version, threshold, test metrics, training files, MLflow run |
 | GET | `/health` | 200 while the process is up |
 | GET | `/ready` | 200 with the model version once a champion is loaded; 503 before |
@@ -392,6 +394,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── explain.py           SHAP values: each prediction's reasons, each version's feature importance
 │   ├── analyst.py           The LLM risk analyst of /analyze, and its fallback by rules
 │   ├── demo.py              Prepares the public demo; static/demo.html is its page
+│   ├── incidents.py         Incident notes, and the check of every number in them
 │   ├── holdout.py           New customers held out from training, to judge the challenger
 │   ├── drift.py             Training-data profile and Population Stability Index
 │   ├── monitor.py           Monitoring loop (new data -> drift -> challenger -> gate)

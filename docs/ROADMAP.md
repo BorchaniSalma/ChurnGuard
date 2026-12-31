@@ -42,8 +42,8 @@ Step 7 comes first because the gate is what every later step relies on: the fair
 | Step | What | Status |
 |---|---|---|
 | 13 | **LLM risk analyst:** `POST /analyze` writes a short analysis of one customer with Claude Haiku 5.5, from facts the platform gathers (prediction, SHAP reasons, latest monitoring report), in a fixed structure; by rules when there is no API key, and it says so; cached and capped per day | Done ([note](steps/13-llm-risk-analyst.md)) |
-| 14 | **Live demo:** a demo page served by the API (score a customer, its reasons and analysis, a replayed simulated year, the latest drift report), deployed on Render's free tier on every merge once CI passes; CI builds and tries the same image on every pull request | In review ([note](steps/14-live-demo.md)) |
-| 15 | **Incident agent:** turns a drift report into a short incident note, with checks that every number it writes comes from the report | Planned |
+| 14 | **Live demo:** a demo page served by the API (score a customer, its reasons and analysis, a replayed simulated year, the latest drift report), deployed on Render's free tier on every merge once CI passes; CI builds and tries the same image on every pull request | Done ([note](steps/14-live-demo.md)) |
+| 15 | **Incident notes:** when the loop retrains, Claude writes an incident note from the report (severity set by the code); every number in it is checked against the report, a note with invented numbers is sent back once, then written by rules | In review ([note](steps/15-incident-notes.md)) |
 | 16 | **Showcase:** a 2-minute video, an architecture diagram and a case study | Planned |
 
 ## Known limitations
@@ -66,6 +66,7 @@ Found while rebuilding step 1, and left for the step that replaces the code conc
 | ~~A rise of churn is not flagged as drift: in the shocked month, the share of customers who left goes from 20.3% to 27.7%, which gives a PSI of 0.03 (and 0.06 for Evidently), far below the 0.1 set for the features.~~ | Done in step 9: an alert at 5 points above the training data. It alerts; the loop does not retrain on it |
 | The fairness check compares each challenger with the champion only, so small widenings can add up: in one simulated year, the gap by country went from 0.165 to 0.269 over five promotions (none above 0.048 at once), partly because the shock changes who leaves. | A second check against the first model's gap, or an alert on the champion's gap |
 | The CI quality gate compares with the baseline committed on master. A change that moves the measures within the tolerances and does not update the baseline leaves it behind, so small losses could add up over several pull requests. | Fail when the baseline is stale, or update it automatically on master |
+| The incident checker verifies numbers only: a note can still state a wrong cause or a wrong direction ("rose" for a fall) with the right numbers. | Checks of direction words against the signs of the changes; an eval set of reports |
 | The risk analyst's answers from Claude have not been evaluated yet: the tests check what is sent and every fallback, not the quality of the writing. | An eval set of customers with the facts each analysis must state and must not state (gender- or country-based actions, invented numbers) |
 | Alerts are shown (Prometheus, Grafana) but not sent anywhere. | Alertmanager, with a receiver (email, Slack), when someone is on call |
 | Grafana's admin password is its default until the first sign-in, when Grafana asks for a new one. Ports are published on this machine only. | A password from a secret when deployed |
