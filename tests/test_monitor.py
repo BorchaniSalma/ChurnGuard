@@ -1,7 +1,10 @@
+import json
+
 import pandas as pd
 import pytest
 
 from churnguard.artifacts import read_record
+from churnguard.incidents import INCIDENT_FILE
 from churnguard.monitor import Outcome, drift_detected, run_once
 from churnguard.registry import CHAMPION
 from churnguard.scoring import score
@@ -69,6 +72,8 @@ def test_drift_promotes_a_challenger_that_passes_the_gate(deployed, registry):
 
     assert result.outcome is Outcome.PROMOTED
     assert "Balance" in result.drifted_columns
+    incident = json.loads((result.report / INCIDENT_FILE).read_text())  # a note for the team, by rules here
+    assert incident["severity"] in {"info", "warning"} and incident["source"] == "rules"
     champion = registry.load(CHAMPION)
     assert champion.version == result.challenger_version == 2
     assert champion.trained_on == {"train1.csv", "batch_2025_01.csv"}

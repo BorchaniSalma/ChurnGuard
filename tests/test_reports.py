@@ -20,7 +20,8 @@ def shocked_month(deployed, registry):
 
 def test_a_run_with_new_data_writes_both_reports_and_a_summary(shocked_month):
     folder = shocked_month.report
-    assert {p.name for p in folder.iterdir()} == {"data_drift.html", "quality.html", "summary.json"}
+    # The shock made the loop retrain, so an incident note comes with the reports
+    assert {p.name for p in folder.iterdir()} == {"data_drift.html", "quality.html", "summary.json", "incident.json"}
     assert (folder / "data_drift.html").stat().st_size > 100_000  # a page with its charts
 
     summary = json.loads((folder / "summary.json").read_text())
@@ -41,6 +42,7 @@ def test_the_summary_reads_as_a_table(shocked_month):
     page = as_markdown(shocked_month.report)
     assert page.startswith(f"**{shocked_month.outcome.value}** (600 new customers")
     assert "| Balance |" in page
+    assert "## Incident (" in page  # the incident note, in the Prefect UI too
     assert "Gate, version 2:" in page
 
 
