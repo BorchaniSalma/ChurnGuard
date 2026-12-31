@@ -1,7 +1,7 @@
 """
 The public demo: a platform with a history, and the page that shows it.
 
-`prepare` runs once, when the demo's image is built (deploy/huggingface/):
+`prepare` runs once, when the demo's image is built (deploy/demo/):
 it trains the first champion on the reference data, replays a simulated
 year of the monitoring loop for the page's timeline, then lets the real
 loop check the shock month, so the deployed API has a monitoring report,

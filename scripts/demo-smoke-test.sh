@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Build the Hugging Face Space as deploy.yml assembles it, start it, and
-# check the demo page, the simulated year, the monitoring report and an
+# Build the demo image as Render does (deploy/demo/Dockerfile), start it,
+# and check the demo page, the simulated year, the monitoring report and an
 # analysis (written by rules: no API key here).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-space=$(mktemp -d)
-trap 'docker rm -f churnguard-demo >/dev/null 2>&1 || true; rm -rf "$space"' EXIT
+trap 'docker rm -f churnguard-demo >/dev/null 2>&1 || true' EXIT
 
-deploy/huggingface/assemble.sh "$space"
-docker build -q -t churnguard:demo "$space" >/dev/null
+deploy/demo/generate.sh --check
+docker build -q -t churnguard:demo -f deploy/demo/Dockerfile . >/dev/null
 docker run -d --name churnguard-demo -p 127.0.0.1:8001:8000 churnguard:demo >/dev/null
 
 for _ in $(seq 1 60); do
