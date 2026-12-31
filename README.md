@@ -10,9 +10,13 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 
-The model predicts customer churn (`Exited`) from bank-customer data with gradient boosting. It finds 269 of the 393 customers who left in the test data, where the original model found 27. The project is mostly about the **lifecycle around the model**: data checks, drift detection, retraining, a model registry and safe promotion.
+The model predicts customer churn (`Exited`) from bank-customer data with gradient boosting. It finds 268 of the 393 customers who left in the test data, where the original model found 27. The project is mostly about the **lifecycle around the model**: data checks, drift detection, retraining, a model registry and safe promotion.
 
 > Started as the capstone project of the Udacity **Machine Learning DevOps Engineer** Nanodegree, from Udacity's starter template. It is being rebuilt into a production-style ML platform: see the [roadmap](docs/ROADMAP.md) and the [design decisions](docs/decisions/).
+
+![ChurnGuard architecture: the monitoring loop, serving, and delivery](docs/images/architecture.svg)
+
+The [case study](docs/CASE_STUDY.md) tells the story and the five decisions that mattered most, with what was measured; the [video script](docs/VIDEO_SCRIPT.md) walks through the demo in two minutes.
 
 ## Live demo
 
@@ -178,11 +182,11 @@ Trained on the 8,000 customers of `data/reference/`, evaluated once on the 2,000
 | Model | Accuracy | Precision | Recall | F1 | ROC-AUC | Customers who left, found |
 |---|---|---|---|---|---|---|
 | v1: logistic regression on raw codes | 0.801 | 0.450 | 0.069 | 0.119 | 0.663* | 27 of 393 |
-| **Gradient boosting, tuned** | **0.857** | **0.623** | **0.685** | **0.652** | **0.873** | **269 of 393** |
+| **Gradient boosting, tuned** | **0.855** | **0.619** | **0.682** | **0.649** | **0.872** | **268 of 393** |
 
 \* cross-validated on the training data; v1's ROC-AUC was not measured on the test data.
 
-19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy: v1 was below that. The new model raises 163 false alarms among the 1,607 customers who stayed.
+19.6% of the test customers left, so predicting "nobody leaves" already scores 0.804 accuracy: v1 was below that. The new model raises 165 false alarms among the 1,607 customers who stayed.
 
 How each candidate did with 5-fold cross-validation on the training data (`churnguard compare`):
 
@@ -190,9 +194,10 @@ How each candidate did with 5-fold cross-validation on the training data (`churn
 |---|---|---|---|---|
 | v1: logistic regression on raw codes | 0.663 | 0.319 | 0.083 | 0.156 |
 | Logistic regression, one-hot + scaling, tuned threshold | 0.762 | 0.466 | 0.481 | 0.137 |
-| Gradient boosting, default settings, tuned threshold | 0.857 | 0.692 | 0.618 | 0.105 |
+| Gradient boosting, default settings, tuned threshold | 0.856 | 0.690 | 0.608 | 0.106 |
+| Gradient boosting, tuned settings (`churnguard.toml`), tuned threshold | 0.864 | 0.704 | 0.623 | 0.103 |
 
-LightGBM, tried separately, scored the same as scikit-learn's gradient boosting (ROC-AUC 0.856), so it is not used. Tuning with Optuna (`churnguard tune`, 40 trials) raised the cross-validated PR-AUC from 0.693 to 0.707.
+LightGBM, tried separately in step 3, scored the same as scikit-learn's gradient boosting (ROC-AUC 0.856), so it is not used. The settings in `churnguard.toml` come from tuning with Optuna (`churnguard tune`, 40 trials): with the numeric splits of step 11 (re-measured here), they raise the cross-validated PR-AUC from 0.690 to 0.704.
 
 ### Drift detection (simulated data)
 
@@ -200,22 +205,22 @@ LightGBM, tried separately, scored the same as scikit-learn's gradient boosting 
 
 | Month | Shock | F1 on new data | Highest PSI | Evidently flags (reported only) | Decision |
 |---|---|---|---|---|---|
-| 2025-01 | | 0.656 | EstimatedSalary 0.015 | | kept |
-| 2025-02 | | 0.608 | Age 0.048 | Age 0.105 | kept |
-| 2025-03 | | 0.623 | CreditScore 0.019 | | kept |
-| 2025-04 | | 0.656 | Tenure 0.020 | | kept |
-| 2025-05 | | 0.622 | CreditScore 0.016 | | kept |
-| 2025-06 | | 0.667 | Balance 0.029 | | kept |
-| 2025-07 | yes | 0.597 | **Balance 0.158** | Balance 0.227, EstimatedSalary 0.155 | PSI Balance: v2 promoted (F1 on new customers 0.667 vs 0.638) |
-| 2025-08 | yes | 0.599 | Balance 0.196 | Balance 0.193 | PSI Balance: v3 promoted (F1 on new customers 0.632 vs 0.603) |
-| 2025-09 | yes | 0.643 | Balance 0.127 | Balance 0.155 | PSI Balance: v4 promoted (F1 on new customers 0.628 vs 0.588) |
-| 2025-10 | yes | 0.684 | Balance 0.149 | Balance 0.170 | PSI Balance: v5 promoted (F1 on new customers 0.670 vs 0.674) |
-| 2025-11 | yes | 0.694 | Balance 0.143 | Balance 0.155 | PSI Balance: v6 promoted (F1 on new customers 0.713 vs 0.686) |
-| 2025-12 | yes | 0.625 | Balance 0.091 | Balance 0.133 | kept |
+| 2025-01 | | 0.641 | EstimatedSalary 0.015 | | kept |
+| 2025-02 | | 0.568 | Age 0.048 | Age 0.105 | kept |
+| 2025-03 | | 0.589 | CreditScore 0.019 | | kept |
+| 2025-04 | | 0.678 | Tenure 0.020 | | kept |
+| 2025-05 | | 0.602 | CreditScore 0.016 | | kept |
+| 2025-06 | | 0.652 | Balance 0.029 | | kept |
+| 2025-07 | yes | 0.575 | **Balance 0.158** | Balance 0.227, EstimatedSalary 0.155 | PSI Balance: v2 **rejected, less fair by Gender** (F1 on new customers 0.643 vs 0.586) |
+| 2025-08 | yes | 0.523 | Balance 0.212 | Balance 0.209 | F1 drop, PSI Balance: v3 promoted (F1 on new customers 0.615 vs 0.563) |
+| 2025-09 | yes | 0.671 | Balance 0.127 | Balance 0.155 | PSI Balance: v4 promoted (F1 on new customers 0.595 vs 0.626) |
+| 2025-10 | yes | 0.659 | Balance 0.149 | Balance 0.170 | PSI Balance: v5 promoted (F1 on new customers 0.675 vs 0.663) |
+| 2025-11 | yes | 0.671 | Balance 0.143 | Balance 0.155 | PSI Balance: v6 promoted (F1 on new customers 0.662 vs 0.671) |
+| 2025-12 | yes | 0.628 | Balance 0.091 | Balance 0.133 | kept |
 
-PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The gate compares each challenger with the champion on 300 new customers held out from its training (shown above) and on the test data, where the two differ by less than 0.03. A challenger trained on bad data is rejected (see `tests/test_monitor.py`, where the labels of a batch are inverted: on the new customers, inverted too, the challenger looks better, and the test data is what catches it). The model's F1 dips to 0.597 under the shock, within the 0.05 tolerance: on its own, the F1 check would have missed it. The same 12 months without the shock (`--scenario none`) trigger no retraining at all.
+PSI catches the shock in its first month and goes quiet once the model has seen enough of the new population. The gate compares each challenger with the champion on 300 new customers held out from its training (shown above), on the test data, and on fairness. July's challenger was better on the new customers but widened the gap of recall between women and men from 0.024 to 0.086: a change of 0.062 against a tolerance of 0.06, just above the largest change measured between retrainings on the same data (0.057, [decision 0021](docs/decisions/0021-fairness-in-the-gate.md)). The gate kept the champion for a month, and August's challenger passed. A challenger trained on bad data is rejected (see `tests/test_monitor.py`, where the labels of a batch are inverted: on the new customers, inverted too, the challenger looks better, and the test data is what catches it). The model's F1 falls to 0.575 in July, within tolerance, and to 0.523 in August, which the F1 check flags.
 
-With the v1 model, the F1 check raised two false alarms in the six months before the shock: its F1 on 600 customers was mostly noise.
+The same 12 months without the shock (`--scenario none`) trigger one retraining, in September: the champion's F1 on that month's 600 customers fell to 0.559 with no drift (highest PSI 0.030), and the challenger was promoted. F1 on 600 customers is noisy, so the F1 check can raise a false alarm; a wasted retraining is its cost, and the gate keeps it from doing harm.
 
 Evidently's tests (normed Wasserstein distance for numbers, Jensen-Shannon for categories, threshold 0.1) see the same shock in Balance, and two columns the shock does not touch: Age in February and EstimatedSalary in July. Neither measure flags the shock's other changes, though one matters: in July the share of customers who left rises from 20.3% (the reference data) to 27.7%, and the share of active ones falls from 51.7% to 45.0%, yet PSI scores them 0.030 and 0.018, and Evidently 0.061 and 0.048, all below 0.1. A threshold set for the features misses a change of the target that a business would notice at once (see the roadmap's known limitations). Each month's reports are in `runs/replay/reports/monitoring/`.
 
@@ -416,7 +421,7 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 ├── Dockerfile               The image: every command and both servers
 ├── deploy/demo/             The demo image: its stage, and the Dockerfile generated from it
 ├── render.yaml              The demo on Render (Blueprint)
-├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI)
+├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI); the diagram's generator
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)
 │   ├── test/                Held-out test data for scoring

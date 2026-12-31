@@ -43,8 +43,8 @@ Step 7 comes first because the gate is what every later step relies on: the fair
 |---|---|---|
 | 13 | **LLM risk analyst:** `POST /analyze` writes a short analysis of one customer with Claude Haiku 5.5, from facts the platform gathers (prediction, SHAP reasons, latest monitoring report), in a fixed structure; by rules when there is no API key, and it says so; cached and capped per day | Done ([note](steps/13-llm-risk-analyst.md)) |
 | 14 | **Live demo:** a demo page served by the API (score a customer, its reasons and analysis, a replayed simulated year, the latest drift report), deployed on Render's free tier on every merge once CI passes; CI builds and tries the same image on every pull request | Done ([note](steps/14-live-demo.md)) |
-| 15 | **Incident notes:** when the loop retrains, Claude writes an incident note from the report (severity set by the code); every number in it is checked against the report, a note with invented numbers is sent back once, then written by rules | In review ([note](steps/15-incident-notes.md)) |
-| 16 | **Showcase:** a 2-minute video, an architecture diagram and a case study | Planned |
+| 15 | **Incident notes:** when the loop retrains, Claude writes an incident note from the report (severity set by the code); every number in it is checked against the report, a note with invented numbers is sent back once, then written by rules | Done ([note](steps/15-incident-notes.md)) |
+| 16 | **Showcase:** an architecture diagram, a [case study](CASE_STUDY.md) and a [script for a 2-minute video](VIDEO_SCRIPT.md); the README's results re-measured with the current model | In review ([note](steps/16-showcase.md)) |
 
 ## Known limitations
 
