@@ -179,6 +179,11 @@ def as_markdown(folder: Path) -> str:
         flagged = "yes" if test.get("drifted") else ""
         lines.append(f"| {column} | {psi:.3f} | {test.get('method', '')} | {test.get('score', '')} | {flagged} |")
     lines += ["", f"Full reports: `{folder}/{DRIFT_REPORT}` and `{QUALITY_REPORT}`"]
+    from churnguard.incidents import INCIDENT_FILE
+    from churnguard.incidents import as_markdown as incident_markdown
+
+    if (Path(folder) / INCIDENT_FILE).exists():
+        lines += ["", incident_markdown(json.loads((Path(folder) / INCIDENT_FILE).read_text()))]
     return "\n".join(lines)
 
 

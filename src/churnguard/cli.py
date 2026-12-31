@@ -90,6 +90,24 @@ def bootstrap() -> None:
     typer.echo(f"Version {version}: {decision.reason}")
 
 
+@app.command()
+def incident() -> None:
+    """Write (again) the incident note of the latest monitoring report, and print it."""
+    from churnguard import incidents
+    from churnguard.reports import latest_folder
+
+    s = get_settings()
+    folder = latest_folder(s.reports_dir)
+    if folder is None:
+        typer.echo("No monitoring report yet")
+        raise typer.Exit(1)
+    note = incidents.write_for(folder, incidents.IncidentWriter(s.analyst.model, s.analyst.effort))
+    if note is None:
+        typer.echo(f"{folder.name}: the loop did not retrain, so there is no incident")
+        return
+    typer.echo(incidents.as_markdown(note))
+
+
 @app.command("demo-prepare")
 def demo_prepare() -> None:
     """Prepare the public demo: a first champion, a replayed simulated year and one monitored month."""

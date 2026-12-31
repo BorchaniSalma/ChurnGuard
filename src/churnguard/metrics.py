@@ -144,6 +144,9 @@ class ServiceMetrics:
 
     def observe_analysis(self, source: str, usage: dict) -> None:
         self.analyses.labels(source=source).inc()
+        self.observe_tokens(usage)
+
+    def observe_tokens(self, usage: dict) -> None:
         for kind, tokens in usage.items():
             self.llm_tokens.labels(kind=kind.removesuffix("_tokens")).inc(tokens)
 
