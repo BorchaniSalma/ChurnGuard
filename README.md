@@ -16,13 +16,12 @@ The model predicts customer churn (`Exited`) from bank-customer data with gradie
 
 ## Live demo
 
-The demo page ([`static/demo.html`](src/churnguard/static/demo.html), served by the API at `/`) lets anyone score a customer, read the SHAP reasons and the analyst's write-up, and follow the champion through a replayed simulated year: drift, retraining, and the gate's decisions, including a challenger rejected for being less fair. It is deployed to a Hugging Face Space from GitHub Actions on every merge ([`deploy.yml`](.github/workflows/deploy.yml)), from the same Dockerfile plus one stage that prepares the platform at build time. Without an Anthropic API key in the Space's secrets, analyses are written by rules and say so.
+The demo page ([`static/demo.html`](src/churnguard/static/demo.html), served by the API at `/`) lets anyone score a customer, read the SHAP reasons and the analyst's write-up, and follow the champion through a replayed simulated year: drift, retraining, and the gate's decisions, including a challenger rejected for being less fair. It runs on Render's free tier ([`render.yaml`](render.yaml)), redeployed on every merge once CI passes, from the same Dockerfile plus one stage that prepares the platform at build time ([`deploy/demo/`](deploy/demo/)). The free instance sleeps when nobody uses it, so the first visit can take a minute. Without an Anthropic API key in the service's environment, analyses are written by rules and say so.
 
 To run it locally:
 
 ```bash
-deploy/huggingface/assemble.sh /tmp/churnguard-space
-docker build -t churnguard:demo /tmp/churnguard-space
+docker build -t churnguard:demo -f deploy/demo/Dockerfile .
 docker run --rm -p 8000:8000 -e ANTHROPIC_API_KEY churnguard:demo   # then open http://localhost:8000
 ```
 
@@ -410,7 +409,8 @@ curl -X POST localhost:8000/predict -H "Content-Type: application/json" -d '{
 │   ├── prometheus/          Scrape configuration, alert rules and their tests
 │   └── grafana/             Data source, dashboard (JSON) and how Grafana loads them
 ├── Dockerfile               The image: every command and both servers
-├── deploy/huggingface/      The Space: its card, the demo stage of the image, assemble.sh
+├── deploy/demo/             The demo image: its stage, and the Dockerfile generated from it
+├── render.yaml              The demo on Render (Blueprint)
 ├── scripts/                 Smoke tests of the image, the whole platform and the demo (run in CI)
 ├── data/
 │   ├── reference/           Data the first model is trained on (train1.csv, train2.csv)

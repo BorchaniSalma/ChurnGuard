@@ -97,5 +97,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build and try the Hugging Face Space, as the deploy workflow assembles it
+      - name: Build and try the demo image, as Render builds it
         run: scripts/demo-smoke-test.sh

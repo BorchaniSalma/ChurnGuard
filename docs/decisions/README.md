@@ -31,4 +31,5 @@ edited after it is merged; a new record replaces it instead.
 | [0022](0022-shap-explanations.md) | SHAP explanations, and categories split as numbers so they are exact | 11 |
 | [0023](0023-ci-quality-gate.md) | CI applies the promotion gate to every pull request, with PR-AUC | 12 |
 | [0024](0024-llm-risk-analyst.md) | An LLM risk analyst: one structured call to Claude Haiku 5.5 over facts the platform gathers | 13 |
-| [0025](0025-live-demo.md) | A live demo on a Hugging Face Space, prepared at build time and deployed from GitHub Actions | 14 |
+| [0025](0025-live-demo.md) | A live demo on a Hugging Face Space, prepared at build time and deployed from GitHub Actions (superseded by 0026) | 14 |
+| [0026](0026-demo-on-render.md) | The demo on Render's free tier, built from a committed Dockerfile | 14 |

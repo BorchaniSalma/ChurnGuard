@@ -1,0 +1,20 @@
+# The public demo on Render (free web service), as a Blueprint: in the Render
+# dashboard, New > Blueprint, then pick this repository. Render builds
+# deploy/demo/Dockerfile and redeploys on every merge to master once CI passes.
+services:
+  - type: web
+    name: churnguard
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/demo/Dockerfile
+    dockerContext: .
+    branch: master
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health
+    envVars:
+      - key: PORT  # the port the API listens on (churnguard serve's default)
+        value: "8000"
+      # Optional. Without it, analyses are written by rules and say so.
+      # Render asks for the value when the Blueprint is created; never commit it.
+      - key: ANTHROPIC_API_KEY
+        sync: false

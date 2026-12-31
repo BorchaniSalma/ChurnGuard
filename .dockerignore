@@ -1,5 +1,6 @@
-# Only pyproject.toml, uv.lock, README.md, src/ and churnguard.toml are needed.
-# Data and the registry are mounted at run time, never built into the image.
+# The image needs only pyproject.toml, uv.lock, README.md, src/ and
+# churnguard.toml: data and the registry are mounted at run time. The demo
+# image (deploy/demo/) also copies the reference and test data.
 .git
 .github
 .devcontainer
@@ -8,7 +9,9 @@
 **/__pycache__
 .*_cache
 .coverage*
-data
+data/*
+!data/reference
+!data/test
 mlruns
 reports
 runs
