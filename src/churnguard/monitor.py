@@ -28,6 +28,7 @@ from churnguard.artifacts import CHECKED_RECORD, add_to_record, read_record
 from churnguard.config import Settings
 from churnguard.drift import data_drift, monitored_columns
 from churnguard.holdout import split_recent
+from churnguard.incidents import IncidentWriter, write_for
 from churnguard.ingestion import find_new_files, ingest
 from churnguard.preprocessing import clean_dataset
 from churnguard.promotion import NEW_CUSTOMERS, TEST_DATA, GateDecision, evaluate_and_promote
@@ -191,8 +192,18 @@ def summarize(
 
 
 def report(settings: Settings, champion: ModelVersion, new_files: list[str], result: MonitorResult) -> MonitorResult:
-    """Write the monitoring reports of a run that found new files; the result then names their folder."""
-    return replace(result, report=write_reports(settings, champion, new_files, result))
+    """
+    Write the monitoring reports of a run that found new files; the result then names their folder.
+
+    If the run retrained, an incident note is written with them (incidents.py).
+    A note that cannot be written is logged, never a reason for the loop to fail.
+    """
+    folder = write_reports(settings, champion, new_files, result)
+    try:
+        write_for(folder, IncidentWriter(settings.analyst.model, settings.analyst.effort))
+    except Exception:
+        logger.exception("The incident note of %s could not be written", folder)
+    return replace(result, report=folder)
 
 
 def run_once(settings: Settings, registry: Registry | None = None) -> MonitorResult:

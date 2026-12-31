@@ -22,6 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_DATA = ROOT / "data" / "reference"
 TEST_DATA = ROOT / "data" / "test" / "testdata.csv"
 
+
+@pytest.fixture(autouse=True)
+def no_anthropic_key(monkeypatch):
+    """Tests never call the Claude API, even on a machine with a key: they use fake clients."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
 # A small model so that tests which train many times stay fast
 FAST_MODEL = ModelSettings(max_iter=30, threshold_folds=2)
 

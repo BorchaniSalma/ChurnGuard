@@ -18,11 +18,12 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from churnguard import __version__, demo, diagnostics, reports
+from churnguard import __version__, demo, diagnostics, incidents, reports
 from churnguard.analyst import Analyst, Facts, monitoring_facts
 from churnguard.artifacts import MERGED_DATA
 from churnguard.config import Settings, get_settings
 from churnguard.explain import ExplainerCache, ExplanationError
+from churnguard.incidents import IncidentWriter
 from churnguard.metrics import ServiceMetrics
 from churnguard.preprocessing import encode_categoricals
 from churnguard.registry import ChampionCache, NoChampionError, Registry
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     metrics = ServiceMetrics(s.reports_dir)
     explainers = ExplainerCache()
     analyst = Analyst(s.analyst.model, s.analyst.daily_limit, s.analyst.effort)
+    incident_writer = IncidentWriter(s.analyst.model, s.analyst.effort)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -233,6 +235,20 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if summary is None:
             raise HTTPException(404, "No monitoring report yet: it is written when the loop finds new data")
         return summary
+
+    @app.get("/monitoring/incident", tags=["operations"])
+    def monitoring_incident() -> dict:
+        """
+        The incident note of the latest monitoring report, if that run retrained.
+
+        Written by the loop with the report, by Claude when an API key is set
+        (every number checked against the report) and by rules otherwise.
+        """
+        incident = incidents.latest(s.reports_dir, incident_writer)
+        if incident is None:
+            raise HTTPException(404, "No incident: the latest monitoring run did not retrain")
+        metrics.observe_tokens(incident.pop("usage", {}))
+        return incident
 
     @app.get("/monitoring/report", tags=["operations"], response_class=FileResponse)
     def monitoring_html() -> FileResponse:

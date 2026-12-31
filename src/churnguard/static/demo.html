@@ -158,8 +158,10 @@
   <section aria-labelledby="mon-h">
     <h2 id="mon-h">The latest monitoring report</h2>
     <p class="sub">What the loop found the last time it checked new data in this deployment (the shock month of the
-      simulation). The <a href="/monitoring/report">full Evidently report</a> shows every column.</p>
+      simulation), and the incident note the loop wrote for the team. The
+      <a href="/monitoring/report">full Evidently report</a> shows every column.</p>
     <div class="tiles" id="mon-tiles"><div class="tile muted">Loading…</div></div>
+    <div class="card analysis" id="incident" style="margin-top:16px" hidden></div>
   </section>
 
   <section aria-labelledby="ops-h">
@@ -431,7 +433,31 @@ async function loadMonitoring() {
   }
 }
 
+// The incident note of the latest report
+const SEVERITY = {critical: ["var(--critical)", "Critical"], warning: ["var(--warning)", "Warning"],
+                  info: ["var(--ink-2)", "Info"]};
+async function loadIncident() {
+  const box = document.getElementById("incident");
+  let incident;
+  try { incident = await getJSON("/monitoring/incident"); } catch (error) { return; }  // no retraining: no note
+  const note = incident.note, [color, label] = SEVERITY[incident.severity];
+  const head = el("div", {class: "hero"});
+  const badge = el("span", {class: "badge"});
+  badge.append(el("i", {class: "dot", style: `background:${color}`}), label);
+  head.append(el("span", {class: "chart-title"}, "Incident note"), badge);
+  const checked = incident.source === "rules"
+    ? `Written by rules, not by an LLM. ${incident.reason || ""}`
+    : `Written by ${incident.source}. Every number in it was checked against the report` +
+      (incident.attempts > 1 ? ` (rewritten once: the first draft had numbers that were not in it).` : ".");
+  box.replaceChildren(head, el("h3", {style: "font-size:1.05rem"}, note.title), el("p", {style: "margin:0"}, note.summary),
+                      list("What happened", note.what_happened), list("Impact", note.impact),
+                      list("Actions taken", note.actions_taken), list("Follow-up", note.follow_up),
+                      el("div", {class: "source"}, checked));
+  box.hidden = false;
+}
+
 fill("risk");
+loadIncident();
 loadModel();
 loadMonitoring().then(loadYear);
 </script>

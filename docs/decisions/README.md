@@ -33,3 +33,4 @@ edited after it is merged; a new record replaces it instead.
 | [0024](0024-llm-risk-analyst.md) | An LLM risk analyst: one structured call to Claude Haiku 5.5 over facts the platform gathers | 13 |
 | [0025](0025-live-demo.md) | A live demo on a Hugging Face Space, prepared at build time and deployed from GitHub Actions (superseded by 0026) | 14 |
 | [0026](0026-demo-on-render.md) | The demo on Render's free tier, built from a committed Dockerfile | 14 |
+| [0027](0027-incident-notes.md) | Incident notes by Claude, with every number checked against the report | 15 |
